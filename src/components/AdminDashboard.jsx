@@ -119,6 +119,7 @@ export default function AdminDashboard({ user }) {
   const [detailTask, setDetailTask] = useState(null);
   const [compact, setCompact] = useState(false);
   const [selectedProject, setSelectedProject] = useState(null);
+  const [projectInitialTab, setProjectInitialTab] = useState('tasks');
   const [salesPersonFilter, setSalesPersonFilter] = useState('');
   const [targetLeadId, setTargetLeadId] = useState(null);
   const [salesLeads, setSalesLeads] = useState([]);
@@ -330,8 +331,18 @@ export default function AdminDashboard({ user }) {
       const tabId = parts[0];
       if (['overview', 'projects', 'all', 'work', 'sales', 'to_verify', 'completed', 'assigned_by_me', 'verified', 'team', 'admin', 'missed-pipelines', 'feedback'].includes(tabId)) {
         setActiveTab(tabId);
-        if (tabId !== 'projects') {
-          setSelectedProject(null);
+        if (tabId === 'projects') {
+          if (parts[1]) {
+            const projId = Number(parts[1]);
+            const pTab = parts[2] || 'tasks';
+            setProjectInitialTab(pTab);
+            if (!selectedProject || selectedProject.id !== projId) {
+              api.getProjects().then(projs => {
+                const found = (projs || []).find(p => p.id === projId);
+                if (found) setSelectedProject(found);
+              }).catch(console.error);
+            }
+          }
         }
         if (tabId !== 'sales') {
           setSalesPersonFilter('');
@@ -463,6 +474,36 @@ export default function AdminDashboard({ user }) {
       setSelectedEmp(prev => prev && prev.id === emp.id ? { ...prev, can_access_sales: newAccess } : prev);
     } catch (err) {
       alert("Failed to update sales access: " + (err.message || err));
+    }
+  };
+
+  const handleToggleProfileVisibility = async (emp, type) => {
+    if (!emp) return;
+    try {
+      const nextTech = type === 'tech' ? !emp.can_view_tech_profiles : emp.can_view_tech_profiles;
+      const nextSales = type === 'sales' ? !emp.can_view_sales_profiles : emp.can_view_sales_profiles;
+      await api.updateUserPermissions(emp.id, {
+        can_access_sales: emp.can_access_sales,
+        can_access_general_leads: emp.can_access_general_leads,
+        can_access_order_lakshya: emp.can_access_order_lakshya,
+        can_access_billing_lakshya: emp.can_access_billing_lakshya,
+        can_access_collection_lakshya: emp.can_access_collection_lakshya,
+        can_access_nirantar: emp.can_access_nirantar,
+        can_access_saksham: emp.can_access_saksham,
+        can_access_upakaram: emp.can_access_upakaram,
+        can_create_tasks: emp.can_create_tasks,
+        can_edit_tasks: emp.can_edit_tasks,
+        can_delete_tasks: emp.can_delete_tasks,
+        can_verify_tasks: emp.can_verify_tasks,
+        can_manage_users: emp.can_manage_users,
+        can_manage_projects: emp.can_manage_projects,
+        can_view_tech_profiles: nextTech,
+        can_view_sales_profiles: nextSales,
+      });
+      setEmployees(prev => prev.map(e => e.id === emp.id ? { ...e, can_view_tech_profiles: nextTech, can_view_sales_profiles: nextSales } : e));
+      setSelectedEmp(prev => prev && prev.id === emp.id ? { ...prev, can_view_tech_profiles: nextTech, can_view_sales_profiles: nextSales } : prev);
+    } catch (err) {
+      alert("Failed to update team visibility permission: " + (err.message || err));
     }
   };
 
@@ -693,6 +734,30 @@ export default function AdminDashboard({ user }) {
                   {selectedEmp.can_access_sales ? '💼 Whole Sales Access' : 'No Sales Access'}
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => handleToggleProfileVisibility(selectedEmp, 'tech')}
+                className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded border transition-all cursor-pointer ${
+                  selectedEmp.can_view_tech_profiles
+                    ? 'text-blue-700 bg-blue-50 hover:bg-blue-100 border-blue-200'
+                    : 'text-gray-400 bg-gray-50 hover:bg-gray-100 border-gray-200'
+                }`}
+                title="Toggle whether this user can view Technical team profiles & work"
+              >
+                👁 Tech Work: {selectedEmp.can_view_tech_profiles ? 'ON' : 'OFF'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleToggleProfileVisibility(selectedEmp, 'sales')}
+                className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded border transition-all cursor-pointer ${
+                  selectedEmp.can_view_sales_profiles
+                    ? 'text-amber-700 bg-amber-50 hover:bg-amber-100 border-amber-200'
+                    : 'text-gray-400 bg-gray-50 hover:bg-gray-100 border-gray-200'
+                }`}
+                title="Toggle whether this user can view Sales team profiles & work"
+              >
+                👁 Sales Work: {selectedEmp.can_view_sales_profiles ? 'ON' : 'OFF'}
+              </button>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -959,12 +1024,20 @@ export default function AdminDashboard({ user }) {
             <ProjectDetail
               project={selectedProject}
               user={user}
-              onBack={() => setSelectedProject(null)}
+              initialTab={projectInitialTab}
+              onBack={() => {
+                setSelectedProject(null);
+                window.location.hash = '#projects';
+              }}
             />
           ) : (
             <ProjectsList
               user={user}
-              onProjectSelect={(p) => setSelectedProject(p)}
+              onProjectSelect={(p) => {
+                setSelectedProject(p);
+                setProjectInitialTab('tasks');
+                window.location.hash = `#projects/${p.id}`;
+              }}
             />
           )}
         </div>
@@ -1640,6 +1713,38 @@ export default function AdminDashboard({ user }) {
                               {emp.can_access_sales ? (hasWholeSalesAccess ? '💼 Whole Sales Access' : '💼 Partial Sales Access') : 'No Sales Access'}
                             </button>
                           )}
+                        </div>
+                        <div className="mt-1.5 flex items-center gap-1 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleToggleProfileVisibility(emp, 'tech');
+                            }}
+                            className={`text-[9px] font-semibold px-1.5 py-0.5 rounded border transition-colors cursor-pointer ${
+                              emp.can_view_tech_profiles
+                                ? 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
+                                : 'bg-gray-50 text-gray-400 border-gray-200 hover:bg-gray-100'
+                            }`}
+                            title="Allow/deny viewing Technical team profiles & work"
+                          >
+                            👁 Tech: {emp.can_view_tech_profiles ? 'ON' : 'OFF'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleToggleProfileVisibility(emp, 'sales');
+                            }}
+                            className={`text-[9px] font-semibold px-1.5 py-0.5 rounded border transition-colors cursor-pointer ${
+                              emp.can_view_sales_profiles
+                                ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                                : 'bg-gray-50 text-gray-400 border-gray-200 hover:bg-gray-100'
+                            }`}
+                            title="Allow/deny viewing Sales team profiles & work"
+                          >
+                            👁 Sales: {emp.can_view_sales_profiles ? 'ON' : 'OFF'}
+                          </button>
                         </div>
                       </div>
                     </div>

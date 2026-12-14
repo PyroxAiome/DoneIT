@@ -6,6 +6,8 @@ export default function ProjectFormModal({ isOpen, onClose, project, onProjectSa
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [status, setStatus] = useState('active');
+  const [productLine, setProductLine] = useState('general');
+  const [productLineOther, setProductLineOther] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -15,10 +17,14 @@ export default function ProjectFormModal({ isOpen, onClose, project, onProjectSa
         setName(project.name);
         setDescription(project.description || '');
         setStatus(project.status || 'active');
+        setProductLine(project.product_line || 'general');
+        setProductLineOther(project.product_line_other || '');
       } else {
         setName('');
         setDescription('');
         setStatus('active');
+        setProductLine('general');
+        setProductLineOther('');
       }
       setError('');
     }
@@ -35,10 +41,17 @@ export default function ProjectFormModal({ isOpen, onClose, project, onProjectSa
     setError('');
 
     try {
+      const payload = {
+        name,
+        description,
+        status,
+        product_line: productLine,
+        product_line_other: productLine === 'other' ? productLineOther.trim() : ''
+      };
       if (project) {
-        await api.updateProject(project.id, { name, description, status });
+        await api.updateProject(project.id, payload);
       } else {
-        await api.createProject({ name, description, status });
+        await api.createProject(payload);
       }
       onProjectSaved();
       onClose();
@@ -98,6 +111,39 @@ export default function ProjectFormModal({ isOpen, onClose, project, onProjectSa
               placeholder="Briefly describe this project..."
             />
           </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Product Choice
+            </label>
+            <select
+              value={productLine}
+              onChange={(e) => setProductLine(e.target.value)}
+              className="w-full px-3 py-2 border border-amber-300 bg-amber-50/20 rounded-lg focus:ring-2 focus:ring-amber-500 focus:border-amber-500 outline-none transition-all font-medium"
+            >
+              <option value="general">🌐 General / All Products</option>
+              <option value="home_automation">🏠 Home Automation</option>
+              <option value="fire_ready">🔥 Fire-ready</option>
+              <option value="victofire">🧯 VictoFire</option>
+              <option value="other">📌 Other</option>
+            </select>
+          </div>
+
+          {productLine === 'other' && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Specify Product Choice <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="text"
+                value={productLineOther}
+                onChange={(e) => setProductLineOther(e.target.value)}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:border-amber-500 outline-none transition-all"
+                placeholder="Enter product name..."
+                required
+              />
+            </div>
+          )}
 
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">

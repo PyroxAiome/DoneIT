@@ -58,6 +58,10 @@ export default function TaskModal({ isOpen, onClose, onSaved, task, employees, o
     if (seenIds.has(emp.id)) return;
 
     if (isManagerOrAdmin) {
+      if (currentUser?.role === 'sales_manager') {
+        const empIsSales = emp.role === 'sales_manager' || emp.role === 'sales_executive' || !!emp.can_access_sales || emp.id === currentUser.id;
+        if (!empIsSales) return;
+      }
       assigneeList.push(emp);
       seenIds.add(emp.id);
     } else if (isMentor) {

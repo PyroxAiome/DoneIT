@@ -25,10 +25,10 @@ app.use('/api', router);
 const distPath = join(__dirname, '..', 'dist');
 app.use(express.static(distPath));
 app.use((req, res, next) => {
-  if (!req.path.startsWith('/api')) {
+  if (!req.path.startsWith('/api') && !req.path.startsWith('/uploads')) {
     res.sendFile(join(distPath, 'index.html'));
   } else {
-    next();
+    res.status(404).send('File or endpoint not found');
   }
 });
 

@@ -5,9 +5,9 @@ import LoginPage from './components/LoginPage';
 import AdminDashboard from './components/AdminDashboard';
 import ManagerDashboard from './components/ManagerDashboard';
 import EmployeeDashboard from './components/EmployeeDashboard';
-import SalesDashboard from './components/SalesDashboard';
 import ChangePasswordModal from './components/ChangePasswordModal';
 import TaskDetailModal from './components/TaskDetailModal';
+import SalesLeadDetailModal from './components/SalesLeadDetailModal';
 
 export const AuthContext = createContext(null);
 
@@ -20,6 +20,17 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [detailTask, setDetailTask] = useState(null);
+  const [detailLeadId, setDetailLeadId] = useState(null);
+
+  useEffect(() => {
+    const handleOpenLead = (e) => {
+      if (e.detail?.leadId) {
+        setDetailLeadId(e.detail.leadId);
+      }
+    };
+    window.addEventListener('open-sales-lead', handleOpenLead);
+    return () => window.removeEventListener('open-sales-lead', handleOpenLead);
+  }, []);
 
   useEffect(() => {
     const token = localStorage.getItem('km_token');
@@ -57,17 +68,14 @@ export default function App() {
     return <LoginPage onLogin={handleLogin} />;
   }
 
-  const isSalesOnly = user.role === 'sales_manager' || user.role === 'sales_executive';
-
   return (
     <AuthContext.Provider value={user}>
       <div className="min-h-screen bg-gray-100">
         <Header user={user} onLogout={handleLogout} onChangePassword={() => setShowChangePassword(true)} onViewTask={(task) => setDetailTask(task)} />
         <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
           {user.role === 'admin' && <AdminDashboard user={user} />}
-          {isSalesOnly && user.role !== 'admin' && <SalesDashboard user={user} />}
-          {user.role === 'manager' && !isSalesOnly && <ManagerDashboard user={user} />}
-          {!['admin', 'manager', 'sales_manager', 'sales_executive'].includes(user.role) && <EmployeeDashboard user={user} />}
+          {user.role === 'manager' && <ManagerDashboard user={user} />}
+          {!['admin', 'manager'].includes(user.role) && <EmployeeDashboard user={user} />}
         </main>
       </div>
       <ChangePasswordModal isOpen={showChangePassword} onClose={() => setShowChangePassword(false)} />
@@ -79,6 +87,18 @@ export default function App() {
           onTaskUpdated={() => {
             window.dispatchEvent(new CustomEvent('task-updated'));
           }}
+        />
+      )}
+      {detailLeadId && (
+        <SalesLeadDetailModal
+          leadId={detailLeadId}
+          isOpen={!!detailLeadId}
+          onClose={() => setDetailLeadId(null)}
+          user={user}
+          onUpdated={() => {
+            window.dispatchEvent(new CustomEvent('sales-updated'));
+          }}
+          canEditSales={true}
         />
       )}
     </AuthContext.Provider>

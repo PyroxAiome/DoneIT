@@ -58,6 +58,20 @@ const initDatabase = async () => {
     await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS can_verify_tasks BOOLEAN DEFAULT FALSE');
     await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS can_manage_users BOOLEAN DEFAULT FALSE');
     await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS can_manage_projects BOOLEAN DEFAULT FALSE');
+    await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS can_view_tech_profiles BOOLEAN DEFAULT NULL');
+    await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS can_view_sales_profiles BOOLEAN DEFAULT NULL');
+
+    // Backfill profile visibility defaults only for users where not yet set
+    await pool.query(`
+      UPDATE users
+      SET can_view_tech_profiles = (role NOT IN ('sales_manager', 'sales_executive'))
+      WHERE can_view_tech_profiles IS NULL
+    `);
+    await pool.query(`
+      UPDATE users
+      SET can_view_sales_profiles = (role IN ('admin', 'sales_manager', 'sales_executive'))
+      WHERE can_view_sales_profiles IS NULL
+    `);
 
     // Ensure the primary admin (ID 1 or first admin) is flagged as Super Admin
     await pool.query(`
@@ -226,6 +240,8 @@ const initDatabase = async () => {
     );
 
     -- Add project_id and verifier columns to existing tasks table
+    ALTER TABLE projects ADD COLUMN IF NOT EXISTS product_line TEXT DEFAULT 'general';
+    ALTER TABLE projects ADD COLUMN IF NOT EXISTS product_line_other TEXT DEFAULT '';
     ALTER TABLE tasks ADD COLUMN IF NOT EXISTS project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL;
     ALTER TABLE tasks ADD COLUMN IF NOT EXISTS verifier_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
     ALTER TABLE tasks ADD COLUMN IF NOT EXISTS verified_at TIMESTAMP;

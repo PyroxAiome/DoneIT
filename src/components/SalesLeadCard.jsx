@@ -83,7 +83,7 @@ export default function SalesLeadCard({ lead, onClick, onEdit, onDelete, onStage
   return (
     <div
       onClick={onClick}
-      className={`card relative p-3.5 bg-white rounded-xl border border-gray-200 hover:border-amber-400 hover:shadow-md transition-all cursor-pointer group ${PRIORITY_STYLES[lead.priority] || PRIORITY_STYLES.active}`}
+      className={`card relative z-10 hover:z-50 p-3.5 bg-white rounded-xl border border-gray-200 hover:border-amber-400 hover:shadow-md transition-all cursor-pointer group ${PRIORITY_STYLES[lead.priority] || PRIORITY_STYLES.active}`}
     >
       {/* Top Header Row */}
       <div className="flex items-start justify-between gap-2 mb-2">
@@ -107,9 +107,29 @@ export default function SalesLeadCard({ lead, onClick, onEdit, onDelete, onStage
             )}
           </div>
 
-          <h4 className="font-semibold text-gray-900 text-sm truncate group-hover:text-amber-700 transition-colors">
-            {lead.title}
-          </h4>
+          <div>
+            <h4 className="font-semibold text-gray-900 text-sm truncate group-hover:text-amber-700 transition-colors">
+              {lead.title}
+            </h4>
+
+            {/* Hover Full-Text Popover (Pops UP in native app theme) */}
+            <div className="absolute left-0 right-0 bottom-full mb-2.5 hidden group-hover:block z-50 pointer-events-none p-3 bg-white text-gray-900 rounded-xl shadow-xl border border-gray-200 text-left space-y-1.5 min-w-[240px] max-w-sm animate-in fade-in duration-150">
+              <div className="font-bold text-xs text-gray-900 leading-snug">
+                {lead.title}
+              </div>
+              {lead.description && (
+                <p className="text-[11px] text-gray-600 leading-relaxed font-normal whitespace-normal">
+                  {lead.description}
+                </p>
+              )}
+              {(lead.client_company || lead.client_name) && (
+                <div className="text-[10px] text-gray-500 pt-1 border-t border-gray-100">
+                  Client: {lead.client_company || lead.client_name}
+                </div>
+              )}
+              <div className="absolute -bottom-1.5 left-6 w-3 h-3 bg-white rotate-45 border-b border-r border-gray-200"></div>
+            </div>
+          </div>
         </div>
 
         {/* Options Menu (Only for sales team with write rights) */}

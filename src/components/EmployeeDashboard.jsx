@@ -36,7 +36,9 @@ const getTrainingLevelStyle = (level) => {
 };
 
 export default function EmployeeDashboard({ user }) {
-  const [activeTab, setActiveTab] = useState('work');
+  const isSalesRole = user?.role === 'sales_manager' || user?.role === 'sales_executive';
+  const defaultTab = isSalesRole ? 'sales' : 'work';
+  const [activeTab, setActiveTab] = useState(defaultTab);
   const [tasks, setTasks] = useState([]);
   const [employees, setEmployees] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -147,7 +149,7 @@ export default function EmployeeDashboard({ user }) {
       const hash = window.location.hash;
       setStatusFilter('');
       if (!hash) {
-        setActiveTab('work');
+        setActiveTab(defaultTab);
         setEmployeeFilter(null);
         setSelectedEmp(null);
         return;
@@ -167,8 +169,8 @@ export default function EmployeeDashboard({ user }) {
         if (tabId !== 'projects') setSelectedProject(null);
         if (tabId !== 'sales') setSalesPersonFilter('');
       } else {
-        // Unrecognized tab — default to 'work' to prevent blank screen
-        setActiveTab('work');
+        // Unrecognized tab — default to role's home tab to prevent blank screen
+        setActiveTab(defaultTab);
       }
       if (parts[1] === 'employee' && parts[2]) {
         // Interns cannot view other employees
@@ -181,14 +183,24 @@ export default function EmployeeDashboard({ user }) {
         if (employees && employees.length > 0) {
           const emp = employees.find(e => e.id === empId);
           if (emp) {
-            const isSalesOnly = emp.role === 'sales_manager' || emp.role === 'sales_executive';
-            const userHasSales = user?.role === 'admin' || user?.role === 'sales_manager' || user?.role === 'sales_executive' || !!user?.can_access_sales;
-            if (emp.id !== user?.id && isSalesOnly && !userHasSales) {
-              alert("You don't have access to view Sales team member profiles.");
-              window.location.hash = 'team';
-              setEmployeeFilter(null);
-              setSelectedEmp(null);
-              return;
+            const isTargetSales = emp.role === 'sales_manager' || emp.role === 'sales_executive';
+            const canViewSales = user?.can_view_sales_profiles !== undefined ? Boolean(user.can_view_sales_profiles) : isSalesRole;
+            const canViewTech = user?.can_view_tech_profiles !== undefined ? Boolean(user.can_view_tech_profiles) : !isSalesRole;
+            if (emp.id !== user?.id && user?.role !== 'admin') {
+              if (isTargetSales && !canViewSales) {
+                alert("You don't have permission to view Sales team profiles & work. Contact Admin.");
+                window.location.hash = 'team';
+                setEmployeeFilter(null);
+                setSelectedEmp(null);
+                return;
+              }
+              if (!isTargetSales && !canViewTech) {
+                alert("You don't have permission to view Technical team profiles & work. Contact Admin.");
+                window.location.hash = 'team';
+                setEmployeeFilter(null);
+                setSelectedEmp(null);
+                return;
+              }
             }
             setSelectedEmp(emp);
           }
@@ -235,11 +247,16 @@ export default function EmployeeDashboard({ user }) {
 
   const checkSalesProfileAccess = (emp) => {
     if (!emp) return true;
-    if (emp.id === user?.id) return true;
-    const isSalesOnly = emp.role === 'sales_manager' || emp.role === 'sales_executive';
-    const userHasSales = user?.role === 'admin' || user?.role === 'sales_manager' || user?.role === 'sales_executive' || !!user?.can_access_sales;
-    if (isSalesOnly && !userHasSales) {
-      alert("You don't have access to view Sales team member profiles.");
+    if (emp.id === user?.id || user?.role === 'admin') return true;
+    const isTargetSales = emp.role === 'sales_manager' || emp.role === 'sales_executive';
+    const canViewSales = user?.can_view_sales_profiles !== undefined ? Boolean(user.can_view_sales_profiles) : isSalesRole;
+    const canViewTech = user?.can_view_tech_profiles !== undefined ? Boolean(user.can_view_tech_profiles) : !isSalesRole;
+    if (isTargetSales && !canViewSales) {
+      alert("You don't have permission to view Sales team profiles & work. Contact Admin.");
+      return false;
+    }
+    if (!isTargetSales && !canViewTech) {
+      alert("You don't have permission to view Technical team profiles & work. Contact Admin.");
       return false;
     }
     return true;

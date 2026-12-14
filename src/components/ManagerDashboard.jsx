@@ -100,6 +100,7 @@ export default function ManagerDashboard({ user }) {
   const [verificationTask, setVerificationTask] = useState(null);
   const [myTasksOnly, setMyTasksOnly] = useState(false);
   const [selectedProject, setSelectedProject] = useState(null);
+  const [projectInitialTab, setProjectInitialTab] = useState('tasks');
   const [salesPersonFilter, setSalesPersonFilter] = useState('');
   const [salesLeadFilter, setSalesLeadFilter] = useState(null);
   const userHasSales = user?.role === 'admin' || user?.role === 'sales_manager' || user?.role === 'sales_executive' || !!user?.can_access_sales;
@@ -230,7 +231,19 @@ export default function ManagerDashboard({ user }) {
 
       if (['overview', 'projects', 'all', 'work', 'sales', 'to_verify', 'completed', 'assigned_by_me', 'verified', 'team', 'feedback'].includes(tabId)) {
         setActiveTab(tabId);
-        if (tabId !== 'projects') setSelectedProject(null);
+        if (tabId === 'projects') {
+          if (parts[1]) {
+            const projId = Number(parts[1]);
+            const pTab = parts[2] || 'tasks';
+            setProjectInitialTab(pTab);
+            if (!selectedProject || selectedProject.id !== projId) {
+              api.getProjects().then(projs => {
+                const found = (projs || []).find(p => p.id === projId);
+                if (found) setSelectedProject(found);
+              }).catch(console.error);
+            }
+          }
+        }
         if (tabId !== 'sales') setSalesPersonFilter('');
       }
       if (parts[1] === 'employee' && parts[2]) {
@@ -239,14 +252,24 @@ export default function ManagerDashboard({ user }) {
         if (employees && employees.length > 0) {
           const emp = employees.find(e => e.id === empId);
           if (emp) {
-            const isSalesOnly = emp.role === 'sales_manager' || emp.role === 'sales_executive';
-            const userHasSales = user?.role === 'admin' || user?.role === 'sales_manager' || user?.role === 'sales_executive' || !!user?.can_access_sales;
-            if (emp.id !== user?.id && isSalesOnly && !userHasSales) {
-              alert("You don't have access to view Sales team member profiles.");
-              window.location.hash = 'team';
-              setEmployeeFilter(null);
-              setSelectedEmp(null);
-              return;
+            const isTargetSales = emp.role === 'sales_manager' || emp.role === 'sales_executive';
+            const canViewSales = user?.can_view_sales_profiles !== undefined ? Boolean(user.can_view_sales_profiles) : false;
+            const canViewTech = user?.can_view_tech_profiles !== undefined ? Boolean(user.can_view_tech_profiles) : true;
+            if (emp.id !== user?.id && user?.role !== 'admin') {
+              if (isTargetSales && !canViewSales) {
+                alert("You don't have permission to view Sales team profiles & work. Contact Admin.");
+                window.location.hash = 'team';
+                setEmployeeFilter(null);
+                setSelectedEmp(null);
+                return;
+              }
+              if (!isTargetSales && !canViewTech) {
+                alert("You don't have permission to view Technical team profiles & work. Contact Admin.");
+                window.location.hash = 'team';
+                setEmployeeFilter(null);
+                setSelectedEmp(null);
+                return;
+              }
             }
             setSelectedEmp(emp);
           }
@@ -304,11 +327,16 @@ export default function ManagerDashboard({ user }) {
 
   const checkSalesProfileAccess = (emp) => {
     if (!emp) return true;
-    if (emp.id === user?.id) return true;
-    const isSalesOnly = emp.role === 'sales_manager' || emp.role === 'sales_executive';
-    const userHasSales = user?.role === 'admin' || user?.role === 'sales_manager' || user?.role === 'sales_executive' || !!user?.can_access_sales;
-    if (isSalesOnly && !userHasSales) {
-      alert("You don't have access to view Sales team member profiles.");
+    if (emp.id === user?.id || user?.role === 'admin') return true;
+    const isTargetSales = emp.role === 'sales_manager' || emp.role === 'sales_executive';
+    const canViewSales = user?.can_view_sales_profiles !== undefined ? Boolean(user.can_view_sales_profiles) : false;
+    const canViewTech = user?.can_view_tech_profiles !== undefined ? Boolean(user.can_view_tech_profiles) : true;
+    if (isTargetSales && !canViewSales) {
+      alert("You don't have permission to view Sales team profiles & work. Contact Admin.");
+      return false;
+    }
+    if (!isTargetSales && !canViewTech) {
+      alert("You don't have permission to view Technical team profiles & work. Contact Admin.");
       return false;
     }
     return true;
@@ -720,12 +748,20 @@ export default function ManagerDashboard({ user }) {
             <ProjectDetail
               project={selectedProject}
               user={user}
-              onBack={() => setSelectedProject(null)}
+              initialTab={projectInitialTab}
+              onBack={() => {
+                setSelectedProject(null);
+                window.location.hash = '#projects';
+              }}
             />
           ) : (
             <ProjectsList
               user={user}
-              onProjectSelect={(p) => setSelectedProject(p)}
+              onProjectSelect={(p) => {
+                setSelectedProject(p);
+                setProjectInitialTab('tasks');
+                window.location.hash = `#projects/${p.id}`;
+              }}
             />
           )}
         </div>

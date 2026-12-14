@@ -245,6 +245,8 @@ router.get('/auth/me', auth, async (req, res) => {
         COALESCE(can_verify_tasks, false) as can_verify_tasks,
         COALESCE(can_manage_users, false) as can_manage_users,
         COALESCE(can_manage_projects, false) as can_manage_projects,
+        COALESCE(can_view_tech_profiles, role NOT IN ('sales_manager', 'sales_executive')) as can_view_tech_profiles,
+        COALESCE(can_view_sales_profiles, role IN ('admin', 'sales_manager', 'sales_executive')) as can_view_sales_profiles,
         created_at
       FROM users WHERE id = $1
     `, [req.user.id]);
@@ -302,6 +304,7 @@ router.put('/users/:id/permissions', auth, adminOnly, async (req, res) => {
       can_access_nirantar, can_access_saksham, can_access_upakaram, can_access_sales,
       can_access_general_leads, can_access_order_lakshya, can_access_billing_lakshya, can_access_collection_lakshya,
       can_create_tasks, can_edit_tasks, can_delete_tasks, can_verify_tasks, can_manage_users, can_manage_projects,
+      can_view_tech_profiles, can_view_sales_profiles,
       is_super_admin
     } = req.body;
 
@@ -309,30 +312,42 @@ router.put('/users/:id/permissions', auth, adminOnly, async (req, res) => {
 
     await db.query(`
       UPDATE users
-      SET can_access_nirantar = $1,
-          can_access_saksham = $2,
-          can_access_upakaram = $3,
-          can_access_sales = $4,
-          can_access_general_leads = $5,
-          can_access_order_lakshya = $6,
-          can_access_billing_lakshya = $7,
-          can_access_collection_lakshya = $8,
-          can_create_tasks = $9,
-          can_edit_tasks = $10,
-          can_delete_tasks = $11,
-          can_verify_tasks = $12,
-          can_manage_users = $13,
-          can_manage_projects = $14,
-          is_super_admin = $15
-      WHERE id = $16
+      SET can_access_nirantar = COALESCE($1, can_access_nirantar),
+          can_access_saksham = COALESCE($2, can_access_saksham),
+          can_access_upakaram = COALESCE($3, can_access_upakaram),
+          can_access_sales = COALESCE($4, can_access_sales),
+          can_access_general_leads = COALESCE($5, can_access_general_leads),
+          can_access_order_lakshya = COALESCE($6, can_access_order_lakshya),
+          can_access_billing_lakshya = COALESCE($7, can_access_billing_lakshya),
+          can_access_collection_lakshya = COALESCE($8, can_access_collection_lakshya),
+          can_create_tasks = COALESCE($9, can_create_tasks),
+          can_edit_tasks = COALESCE($10, can_edit_tasks),
+          can_delete_tasks = COALESCE($11, can_delete_tasks),
+          can_verify_tasks = COALESCE($12, can_verify_tasks),
+          can_manage_users = COALESCE($13, can_manage_users),
+          can_manage_projects = COALESCE($14, can_manage_projects),
+          is_super_admin = $15,
+          can_view_tech_profiles = COALESCE($16, can_view_tech_profiles),
+          can_view_sales_profiles = COALESCE($17, can_view_sales_profiles)
+      WHERE id = $18
     `, [
-      Boolean(can_access_nirantar), Boolean(can_access_saksham), Boolean(can_access_upakaram), Boolean(can_access_sales),
-      can_access_general_leads ?? true, can_access_order_lakshya ?? true,
-      can_access_billing_lakshya ?? true, can_access_collection_lakshya ?? true,
-      can_create_tasks ?? true, can_edit_tasks ?? true,
-      Boolean(can_delete_tasks), Boolean(can_verify_tasks),
-      Boolean(can_manage_users), Boolean(can_manage_projects),
+      can_access_nirantar !== undefined ? Boolean(can_access_nirantar) : null,
+      can_access_saksham !== undefined ? Boolean(can_access_saksham) : null,
+      can_access_upakaram !== undefined ? Boolean(can_access_upakaram) : null,
+      can_access_sales !== undefined ? Boolean(can_access_sales) : null,
+      can_access_general_leads !== undefined ? Boolean(can_access_general_leads) : null,
+      can_access_order_lakshya !== undefined ? Boolean(can_access_order_lakshya) : null,
+      can_access_billing_lakshya !== undefined ? Boolean(can_access_billing_lakshya) : null,
+      can_access_collection_lakshya !== undefined ? Boolean(can_access_collection_lakshya) : null,
+      can_create_tasks !== undefined ? Boolean(can_create_tasks) : null,
+      can_edit_tasks !== undefined ? Boolean(can_edit_tasks) : null,
+      can_delete_tasks !== undefined ? Boolean(can_delete_tasks) : null,
+      can_verify_tasks !== undefined ? Boolean(can_verify_tasks) : null,
+      can_manage_users !== undefined ? Boolean(can_manage_users) : null,
+      can_manage_projects !== undefined ? Boolean(can_manage_projects) : null,
       Boolean(newIsSuperAdmin),
+      can_view_tech_profiles !== undefined ? Boolean(can_view_tech_profiles) : null,
+      can_view_sales_profiles !== undefined ? Boolean(can_view_sales_profiles) : null,
       id
     ]);
 
@@ -340,7 +355,8 @@ router.put('/users/:id/permissions', auth, adminOnly, async (req, res) => {
       SELECT id, name, email, role, department, 
         can_access_nirantar, can_access_saksham, can_access_upakaram, can_access_sales, 
         can_access_general_leads, can_access_order_lakshya, can_access_billing_lakshya, can_access_collection_lakshya,
-        is_super_admin, can_create_tasks, can_edit_tasks, can_delete_tasks, can_verify_tasks, can_manage_users, can_manage_projects
+        is_super_admin, can_create_tasks, can_edit_tasks, can_delete_tasks, can_verify_tasks, can_manage_users, can_manage_projects,
+        can_view_tech_profiles, can_view_sales_profiles
       FROM users WHERE id = $1
     `, [id]);
     res.json({ success: true, user: rows[0] });
@@ -375,6 +391,8 @@ router.get('/employees', auth, async (req, res) => {
         COALESCE(u.can_verify_tasks, false) as can_verify_tasks,
         COALESCE(u.can_manage_users, false) as can_manage_users,
         COALESCE(u.can_manage_projects, false) as can_manage_projects,
+        COALESCE(u.can_view_tech_profiles, u.role NOT IN ('sales_manager', 'sales_executive')) as can_view_tech_profiles,
+        COALESCE(u.can_view_sales_profiles, u.role IN ('admin', 'sales_manager', 'sales_executive')) as can_view_sales_profiles,
         u.manual_training_level,
         u.created_at,
         (
@@ -2836,13 +2854,20 @@ router.get('/projects', auth, async (req, res) => {
 
 router.post('/projects', auth, adminOnly, async (req, res) => {
   try {
-    const { name, description, status } = req.body;
+    const { name, description, status, product_line, product_line_other } = req.body;
     if (!name) return res.status(400).json({ error: 'Name required' });
     
     const result = await db.query(`
-      INSERT INTO projects (name, description, status, creator_id)
-      VALUES ($1, $2, $3, $4) RETURNING id
-    `, [name, description || '', status || 'active', req.user.id]);
+      INSERT INTO projects (name, description, status, creator_id, product_line, product_line_other)
+      VALUES ($1, $2, $3, $4, $5, $6) RETURNING id
+    `, [
+      name,
+      description || '',
+      status || 'active',
+      req.user.id,
+      product_line || 'general',
+      product_line === 'other' ? (product_line_other || '') : ''
+    ]);
     
     const { rows } = await db.query(`
       SELECT p.*, 0 as member_count, 0 as task_count
@@ -2858,13 +2883,26 @@ router.post('/projects', auth, adminOnly, async (req, res) => {
 router.put('/projects/:id', auth, adminOnly, async (req, res) => {
   try {
     const { id } = req.params;
-    const { name, description, status } = req.body;
+    const { name, description, status, product_line, product_line_other } = req.body;
     if (!name) return res.status(400).json({ error: 'Name required' });
     
     const result = await db.query(`
-      UPDATE projects SET name = $1, description = $2, status = $3, updated_at = CURRENT_TIMESTAMP
-      WHERE id = $4 RETURNING id
-    `, [name, description || '', status || 'active', id]);
+      UPDATE projects SET
+        name = $1,
+        description = $2,
+        status = $3,
+        product_line = COALESCE($4, product_line),
+        product_line_other = COALESCE($5, product_line_other),
+        updated_at = CURRENT_TIMESTAMP
+      WHERE id = $6 RETURNING id
+    `, [
+      name,
+      description || '',
+      status || 'active',
+      product_line !== undefined ? (product_line || 'general') : null,
+      product_line !== undefined ? (product_line === 'other' ? (product_line_other || '') : '') : null,
+      id
+    ]);
     
     if (result.rowCount === 0) return res.status(404).json({ error: 'Project not found' });
     

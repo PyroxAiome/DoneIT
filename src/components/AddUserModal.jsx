@@ -21,7 +21,9 @@ export default function AddUserModal({ isOpen, onClose, onCreated, onUpdated, ed
         can_access_general_leads: editingUser.can_access_general_leads !== false,
         can_access_order_lakshya: editingUser.can_access_order_lakshya !== false,
         can_access_billing_lakshya: editingUser.can_access_billing_lakshya !== false,
-        can_access_collection_lakshya: editingUser.can_access_collection_lakshya !== false
+        can_access_collection_lakshya: editingUser.can_access_collection_lakshya !== false,
+        can_view_tech_profiles: editingUser.can_view_tech_profiles !== undefined ? !!editingUser.can_view_tech_profiles : !['sales_manager', 'sales_executive'].includes(editingUser.role),
+        can_view_sales_profiles: editingUser.can_view_sales_profiles !== undefined ? !!editingUser.can_view_sales_profiles : ['admin', 'sales_manager', 'sales_executive'].includes(editingUser.role)
       });
     } else {
       setForm({
@@ -31,7 +33,9 @@ export default function AddUserModal({ isOpen, onClose, onCreated, onUpdated, ed
         can_access_general_leads: true,
         can_access_order_lakshya: true,
         can_access_billing_lakshya: true,
-        can_access_collection_lakshya: true
+        can_access_collection_lakshya: true,
+        can_view_tech_profiles: true,
+        can_view_sales_profiles: false
       });
     }
     setError('');
@@ -47,7 +51,9 @@ export default function AddUserModal({ isOpen, onClose, onCreated, onUpdated, ed
         ...form,
         role: val,
         department: isSalesRole ? 'Sales & Marketing' : (form.department === 'Sales & Marketing' ? 'General' : form.department),
-        can_access_sales: isSalesRole
+        can_access_sales: isSalesRole,
+        can_view_tech_profiles: !isSalesRole,
+        can_view_sales_profiles: isSalesRole
       });
     } else {
       setForm({ ...form, [field]: val });
@@ -97,7 +103,9 @@ export default function AddUserModal({ isOpen, onClose, onCreated, onUpdated, ed
           can_access_general_leads: form.can_access_general_leads,
           can_access_order_lakshya: form.can_access_order_lakshya,
           can_access_billing_lakshya: form.can_access_billing_lakshya,
-          can_access_collection_lakshya: form.can_access_collection_lakshya
+          can_access_collection_lakshya: form.can_access_collection_lakshya,
+          can_view_tech_profiles: form.can_view_tech_profiles,
+          can_view_sales_profiles: form.can_view_sales_profiles
         });
         const mergedUser = permRes?.user ? { ...updated, ...permRes.user } : { ...editingUser, ...payload, ...updated };
         if (onUpdated) onUpdated(mergedUser);
@@ -111,7 +119,9 @@ export default function AddUserModal({ isOpen, onClose, onCreated, onUpdated, ed
           can_access_general_leads: form.can_access_general_leads,
           can_access_order_lakshya: form.can_access_order_lakshya,
           can_access_billing_lakshya: form.can_access_billing_lakshya,
-          can_access_collection_lakshya: form.can_access_collection_lakshya
+          can_access_collection_lakshya: form.can_access_collection_lakshya,
+          can_view_tech_profiles: form.can_view_tech_profiles,
+          can_view_sales_profiles: form.can_view_sales_profiles
         });
         const mergedUser = permRes?.user ? { ...user, ...permRes.user } : { ...user, can_access_sales: form.can_access_sales };
         if (onCreated) onCreated(mergedUser);
@@ -192,6 +202,26 @@ export default function AddUserModal({ isOpen, onClose, onCreated, onUpdated, ed
                 className="w-4 h-4 text-purple-600 rounded focus:ring-purple-500"
               />
               <span className="font-semibold text-purple-900">🚀 Access Upakaram Track (Internal Confidential)</span>
+            </label>
+
+            <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-700">
+              <input
+                type="checkbox"
+                checked={!!form.can_view_tech_profiles}
+                onChange={(e) => setForm({ ...form, can_view_tech_profiles: e.target.checked })}
+                className="w-4 h-4 text-blue-600 rounded focus:ring-blue-500"
+              />
+              <span className="font-semibold text-blue-900">👁 View Technical Team Profiles & Work</span>
+            </label>
+
+            <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-700">
+              <input
+                type="checkbox"
+                checked={!!form.can_view_sales_profiles}
+                onChange={(e) => setForm({ ...form, can_view_sales_profiles: e.target.checked })}
+                className="w-4 h-4 text-amber-600 rounded focus:ring-amber-500"
+              />
+              <span className="font-semibold text-amber-900">👁 View Sales Team Profiles & Work</span>
             </label>
 
             <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-700">

@@ -4,10 +4,27 @@ import { api } from '../lib/api';
 import ProjectFormModal from './ProjectFormModal';
 import ConfirmDeleteModal from './ConfirmDeleteModal';
 
+const PRODUCT_LABELS = {
+  general: '🌐 General',
+  home_automation: '🏠 Home Automation',
+  fire_ready: '🔥 Fire-ready',
+  victofire: '🧯 VictoFire',
+  firesafety: '🧯 VictoFire',
+};
+
+const getProjectProductLabel = (project) => {
+  const pl = project?.product_line || 'general';
+  if (pl === 'other' && project?.product_line_other) {
+    return `📌 ${project.product_line_other}`;
+  }
+  return PRODUCT_LABELS[pl] || `📦 ${pl}`;
+};
+
 export default function ProjectsList({ user, onProjectSelect }) {
   const [projects, setProjects] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [productFilter, setProductFilter] = useState('');
   
   const [showForm, setShowForm] = useState(false);
   const [selectedProject, setSelectedProject] = useState(null);
@@ -70,38 +87,79 @@ export default function ProjectsList({ user, onProjectSelect }) {
     );
   }
 
+  const customProducts = Array.from(
+    new Set(
+      projects
+        .filter(p => p.product_line === 'other' && p.product_line_other)
+        .map(p => p.product_line_other)
+    )
+  );
+
+  const filteredProjects = projects.filter(p => {
+    if (!productFilter) return true;
+    const pl = p.product_line || 'general';
+    if (productFilter.startsWith('other:')) {
+      return pl === 'other' && p.product_line_other === productFilter.slice(6);
+    }
+    if (productFilter === 'victofire') {
+      return pl === 'victofire' || pl === 'firesafety';
+    }
+    return pl === productFilter;
+  });
+
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-2">
           <FolderGit2 className="w-6 h-6 text-amber-600" />
           <h1 className="text-xl font-bold text-gray-900">Projects</h1>
         </div>
         
-        {user.role === 'admin' && (
-          <button
-            onClick={() => {
-              setSelectedProject(null);
-              setShowForm(true);
-            }}
-            className="flex items-center gap-2 px-4 py-2 bg-amber-600 text-white rounded-lg hover:bg-amber-700 transition-colors shadow-sm text-sm font-medium"
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <select
+            value={productFilter}
+            onChange={(e) => setProductFilter(e.target.value)}
+            className="px-3 py-2 text-xs font-medium text-gray-800 bg-white border border-amber-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400 cursor-pointer"
           >
-            <Plus className="w-4 h-4" />
-            New Project
-          </button>
-        )}
+            <option value="">Product Choice (All)</option>
+            <option value="home_automation">Home Automation</option>
+            <option value="fire_ready">Fire-ready</option>
+            <option value="victofire">VictoFire</option>
+            <option value="general">General / All Products</option>
+            {customProducts.map(cp => (
+              <option key={cp} value={`other:${cp}`}>{cp}</option>
+            ))}
+          </select>
+
+          {user.role === 'admin' && (
+            <button
+              onClick={() => {
+                setSelectedProject(null);
+                setShowForm(true);
+              }}
+              className="flex items-center gap-2 px-4 py-2 bg-amber-600 text-white rounded-lg hover:bg-amber-700 transition-colors shadow-sm text-sm font-medium cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              New Project
+            </button>
+          )}
+        </div>
       </div>
 
-      {projects.length === 0 ? (
+      {filteredProjects.length === 0 ? (
         <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-12 text-center">
           <FolderGit2 className="w-12 h-12 text-gray-300 mx-auto mb-4" />
-          <h3 className="text-lg font-medium text-gray-900 mb-2">No projects found</h3>
+          <h3 className="text-lg font-medium text-gray-900 mb-2">
+            {projects.length === 0 ? 'No projects found' : 'No matching projects'}
+          </h3>
           <p className="text-gray-500 mb-6 max-w-md mx-auto">
-            {user.role === 'admin' 
-              ? 'Get started by creating your first project to organize tasks and team members.' 
-              : 'You have not been assigned to any projects yet.'}
+            {projects.length === 0
+              ? (user.role === 'admin' 
+                ? 'Get started by creating your first project to organize tasks and team members.' 
+                : 'You have not been assigned to any projects yet.')
+              : 'No projects match the selected Product Choice filter.'}
           </p>
-          {user.role === 'admin' && (
+          {projects.length === 0 && user.role === 'admin' && (
             <button
               onClick={() => {
                 setSelectedProject(null);
@@ -116,7 +174,7 @@ export default function ProjectsList({ user, onProjectSelect }) {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {projects.map((project) => (
+          {filteredProjects.map((project) => (
             <div
               key={project.id}
               onClick={() => onProjectSelect(project)}
@@ -141,11 +199,14 @@ export default function ProjectsList({ user, onProjectSelect }) {
                 </div>
               )}
 
-              <div className="flex items-start justify-between mb-3">
+              <div className="flex items-start justify-between mb-2">
                 <div className="pr-16">
                   <h3 className="text-lg font-bold text-gray-900 group-hover:text-amber-700 transition-colors line-clamp-1">
                     {project.name}
                   </h3>
+                  <span className="inline-block mt-1 text-[10px] font-semibold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200/70">
+                    {getProjectProductLabel(project)}
+                  </span>
                 </div>
               </div>
               

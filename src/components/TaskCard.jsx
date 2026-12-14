@@ -176,7 +176,7 @@ function TaskCard({ task, compact, onEdit, onDelete, onSelect, onViewDetail, onV
   }
 
   return (
-    <div className={`bg-white border rounded-xl shadow-sm hover:shadow-md transition-shadow p-3 sm:p-4 border-l-4 ${colors.border.replace('border', 'border-l')} ${colors.bg} group relative cursor-pointer ${task.is_red_flagged ? 'ring-2 ring-red-500 border-red-500 bg-red-50/30' : 'border-gray-200'}`} onClick={() => onViewDetail?.(task)}>
+    <div className={`bg-white border rounded-xl shadow-sm hover:shadow-md transition-shadow p-3 sm:p-4 border-l-4 ${colors.border.replace('border', 'border-l')} ${colors.bg} group relative z-10 hover:z-50 cursor-pointer ${task.is_red_flagged ? 'ring-2 ring-red-500 border-red-500 bg-red-50/30' : 'border-gray-200'}`} onClick={() => onViewDetail?.(task)}>
       <div className="flex items-start justify-between gap-3">
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5">
@@ -396,14 +396,52 @@ function TaskCard({ task, compact, onEdit, onDelete, onSelect, onViewDetail, onV
         </div>
       </div>
 
+      {/* Task Description & Logical Explanation with Hover Full-Text Pop-up */}
       <div className="mt-1.5 sm:mt-2 text-[11px] sm:text-xs text-gray-500 space-y-0.5">
         {task.description && (
-          <p className="line-clamp-2">{formatDescription(task.description)}</p>
+          <p className="line-clamp-2 text-gray-600 leading-relaxed">
+            {formatDescription(task.description)}
+          </p>
         )}
         {task.logical_explanation && (
           <p className="text-gray-400 italic line-clamp-1">
             {task.logical_explanation.length > 60 ? task.logical_explanation.slice(0, 60) + '...' : task.logical_explanation}
           </p>
+        )}
+
+        {/* Hover Pop-up showing complete full text when card is hovered (pops UP in native app theme) */}
+        {(task.description || task.logical_explanation) && (
+          <div className="absolute left-0 right-0 bottom-full mb-2.5 hidden group-hover:block z-50 pointer-events-none p-3.5 bg-white text-gray-900 rounded-xl shadow-xl border border-gray-200 text-left space-y-2 min-w-[280px] max-w-md animate-in fade-in duration-150">
+            <div>
+              <div className="flex items-center gap-1.5 mb-1.5">
+                <span className={`w-2 h-2 rounded-full ${colors.dot} shrink-0`} />
+                <span className="font-bold text-xs text-gray-900 leading-snug">{task.title}</span>
+              </div>
+              {task.description && (
+                <div className="mt-1">
+                  <span className="text-[10px] text-gray-400 uppercase font-semibold block">Full Task Details:</span>
+                  <p className="text-xs text-gray-700 whitespace-pre-wrap leading-relaxed mt-0.5 font-normal max-h-48 overflow-y-auto">
+                    {formatDescription(task.description)}
+                  </p>
+                </div>
+              )}
+              {task.logical_explanation && (
+                <div className="mt-2 pt-2 border-t border-gray-100">
+                  <span className="text-[10px] text-amber-700 uppercase font-semibold block">Logical Explanation / Reasoning:</span>
+                  <p className="text-xs text-gray-600 italic mt-0.5 leading-relaxed">
+                    {task.logical_explanation}
+                  </p>
+                </div>
+              )}
+            </div>
+            {(task.project_name || task.assignee_name) && (
+              <div className="text-[10px] text-gray-500 pt-1.5 border-t border-gray-100 flex items-center justify-between">
+                <span>{task.project_name ? `📁 ${task.project_name}` : ''}</span>
+                <span>{task.assignee_name ? `👤 ${task.assignee_name}` : ''}</span>
+              </div>
+            )}
+            <div className="absolute -bottom-1.5 left-6 w-3 h-3 bg-white rotate-45 border-b border-r border-gray-200"></div>
+          </div>
         )}
       </div>
 
