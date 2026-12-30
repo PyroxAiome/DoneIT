@@ -547,12 +547,6 @@ export default function AdminDashboard({ user }) {
     if (selectedEmp) {
       const isMine = isAssignedToEmp(t, selectedEmp.id);
 
-      // If a date activity range filter is active (today, yesterday, week, etc.), show ALL tasks (active & completed) for this employee
-      if (dateRangeFilter) {
-        if (statusFilter && t.status !== statusFilter) return false;
-        return isMine;
-      }
-
       if (activeTab === 'verified') {
         const isVerified = t.status === 'completed' && (Number(t.completed_by) === Number(selectedEmp.id) || Number(t.verifier_id) === Number(selectedEmp.id)) && !isMine;
         if (statusFilter && statusFilter !== 'completed') return false;
@@ -563,6 +557,11 @@ export default function AdminDashboard({ user }) {
         if (t.parent_id && t.id !== t.parent_id) return false;
         if (statusFilter && t.status !== statusFilter) return false;
         return isCreatedForOthers;
+      }
+      // If a date activity range filter is active (today, yesterday, week, etc.), show ALL tasks (active & completed) for this employee
+      if (dateRangeFilter) {
+        if (statusFilter && t.status !== statusFilter) return false;
+        return isMine;
       }
       if (activeTab === 'completed') {
         const isCompleted = isMine && t.status === 'completed';
