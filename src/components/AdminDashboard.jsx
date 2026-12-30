@@ -1270,7 +1270,7 @@ export default function AdminDashboard({ user }) {
               </div>
 
               <div className="flex items-center gap-1.5 flex-wrap bg-gray-50 border border-gray-200/80 px-2.5 py-1.5 rounded-xl">
-                <span className="text-[10px] uppercase font-bold text-gray-500 mr-1">Activity Filter:</span>
+                <span className="text-[10px] uppercase font-bold text-gray-500 mr-1">Created Date:</span>
                 {[
                   { id: '', label: 'All' },
                   { id: 'today', label: 'Today' },
@@ -1810,9 +1810,9 @@ export default function AdminDashboard({ user }) {
                     </>
                   )}
 
-                  {/* Activity Filter Buttons */}
+                  {/* Created Date Filter Buttons */}
                   <div className="mt-3 pt-2.5 border-t border-gray-100">
-                    <span className="text-[9px] uppercase font-bold text-gray-400 block mb-1">Activity Filter:</span>
+                    <span className="text-[9px] uppercase font-bold text-gray-400 block mb-1">Created Date:</span>
                     <div className="flex gap-1.5">
                       <button
                         onClick={(e) => {

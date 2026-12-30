@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState } from 'react';
 import {
   Clock, User, Check, AlertCircle, AlertTriangle, ShieldCheck,
   ChevronRight, ArrowRight, ArrowLeft, Plus, Filter, Tag, Layers, RefreshCw,
@@ -66,7 +66,6 @@ export default function TaskKanbanBoard({
   const user = useAuth();
   const [priorityFilter, setPriorityFilter] = useState('all'); // 'all' | 'urgent' | 'high' | 'medium' | 'low'
   const [productLineFilter, setProductLineFilter] = useState('all'); // 'all' | 'general' | 'home_automation' | ...
-  const [projectFilter, setProjectFilter] = useState('all'); // 'all' | 'projects_only' | 'no_project' | projectId
   const [openMenuTaskId, setOpenMenuTaskId] = useState(null);
   const [movingTaskId, setMovingTaskId] = useState(null);
   const [stageVerificationTask, setStageVerificationTask] = useState(null);
@@ -179,18 +178,7 @@ export default function TaskKanbanBoard({
     return 'todo';
   };
 
-  // Extract unique projects present in tasks for filtering
-  const projectOptions = useMemo(() => {
-    const map = new Map();
-    tasks.forEach(t => {
-      if (t.project_id) {
-        map.set(String(t.project_id), t.project_name || `Project #${t.project_id}`);
-      }
-    });
-    return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
-  }, [tasks]);
-
-  // Filter tasks by selected priority, product line & project if active
+  // Filter tasks by selected priority and product line if active
   const filteredTasks = tasks.filter(t => {
     if (priorityFilter !== 'all') {
       const tPri = (t.priority || 'medium').toLowerCase();
@@ -200,15 +188,6 @@ export default function TaskKanbanBoard({
     if (productLineFilter !== 'all') {
       const tProd = (t.product_line || 'general').toLowerCase();
       if (tProd !== productLineFilter) return false;
-    }
-    if (projectFilter !== 'all') {
-      if (projectFilter === 'projects_only') {
-        if (!t.project_id) return false;
-      } else if (projectFilter === 'no_project') {
-        if (t.project_id) return false;
-      } else {
-        if (String(t.project_id) !== String(projectFilter)) return false;
-      }
     }
     return true;
   });
@@ -459,27 +438,6 @@ export default function TaskKanbanBoard({
               <option value="other">📌 Other</option>
             </select>
           </div>
-
-          {/* Project Filter */}
-          {projectOptions.length > 0 && (
-            <div className="flex items-center gap-1.5 bg-gray-100 p-1 rounded-lg border border-gray-200">
-              <span className="text-[10px] font-bold text-gray-500 uppercase px-1.5 flex items-center gap-1">
-                📁 Project:
-              </span>
-              <select
-                value={projectFilter}
-                onChange={e => setProjectFilter(e.target.value)}
-                className="text-xs font-semibold bg-white border border-gray-300 rounded-md px-2 py-1 text-gray-800 focus:outline-none focus:ring-1 focus:ring-amber-500 cursor-pointer"
-              >
-                <option value="all">All ({tasks.length})</option>
-                <option value="projects_only">📁 All Project Tasks ({tasks.filter(t => t.project_id).length})</option>
-                <option value="no_project">📋 Non-Project Tasks ({tasks.filter(t => !t.project_id).length})</option>
-                {projectOptions.map(p => (
-                  <option key={p.id} value={p.id}>📁 {p.name} ({tasks.filter(t => String(t.project_id) === String(p.id)).length})</option>
-                ))}
-              </select>
-            </div>
-          )}
         </div>
       </div>
 

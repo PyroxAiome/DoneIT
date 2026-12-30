@@ -854,85 +854,31 @@ router.get('/tasks', auth, async (req, res) => {
       sql += ` AND t.project_id IS NULL`;
     }
 
-    // Activity date range filtering (checks created_at, updated_at, verified_at, daily logs, explanations, comments)
+    // Created date range filtering (always IST = Asia/Kolkata; compares ONLY task created_at)
     if (req.query.date_range) {
       const dr = req.query.date_range;
-      let startCond = null;
-      let endCond = null;
+      const istCreatedDate = `((t.created_at AT TIME ZONE CURRENT_SETTING('TimeZone')) AT TIME ZONE 'Asia/Kolkata')::date`;
+      const istToday = `(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::date`;
 
       if (dr === 'today') {
-        startCond = "DATE_TRUNC('day', CURRENT_TIMESTAMP)";
+        sql += ` AND ${istCreatedDate} = ${istToday}`;
       } else if (dr === 'yesterday') {
-        startCond = "DATE_TRUNC('day', CURRENT_TIMESTAMP - INTERVAL '1 day')";
-        endCond = "DATE_TRUNC('day', CURRENT_TIMESTAMP)";
+        sql += ` AND ${istCreatedDate} = (${istToday} - INTERVAL '1 day')::date`;
       } else if (dr === 'week') {
-        startCond = "CURRENT_TIMESTAMP - INTERVAL '7 days'";
+        sql += ` AND ${istCreatedDate} >= (${istToday} - INTERVAL '6 days')::date AND ${istCreatedDate} <= ${istToday}`;
       } else if (dr === 'month') {
-        startCond = "DATE_TRUNC('month', CURRENT_TIMESTAMP)";
+        sql += ` AND DATE_TRUNC('month', ${istCreatedDate}) = DATE_TRUNC('month', ${istToday})`;
       } else if (dr === 'year') {
-        startCond = "DATE_TRUNC('year', CURRENT_TIMESTAMP)";
+        sql += ` AND DATE_TRUNC('year', ${istCreatedDate}) = DATE_TRUNC('year', ${istToday})`;
       } else if (dr === 'custom') {
         if (req.query.from) {
-          const fromParam = `$${paramIdx++}`;
+          sql += ` AND ${istCreatedDate} >= $${paramIdx++}::date`;
           params.push(req.query.from);
-          startCond = `DATE(${fromParam})`;
         }
         if (req.query.to) {
-          const toParam = `$${paramIdx++}`;
+          sql += ` AND ${istCreatedDate} <= $${paramIdx++}::date`;
           params.push(req.query.to);
-          endCond = `(DATE(${toParam}) + INTERVAL '1 day')`;
         }
-      }
-
-      if (startCond || endCond) {
-        const dateMatch = (col) => {
-          let parts = [];
-          if (startCond) parts.push(`${col} >= ${startCond}`);
-          if (endCond) parts.push(`${col} < ${endCond}`);
-          return parts.join(' AND ');
-        };
-
-        const taskRefMatch = `(dl.task_id = t.id OR dl.task_id IN (SELECT child.id FROM tasks child WHERE child.parent_id = t.id))`;
-        const expRefMatch = `(te.task_id = t.id OR te.task_id IN (SELECT child.id FROM tasks child WHERE child.parent_id = t.id))`;
-        const acRefMatch = `(ac.task_id = t.id OR ac.task_id IN (SELECT child.id FROM tasks child WHERE child.parent_id = t.id))`;
-
-        let conds = [];
-        conds.push(`(${dateMatch('t.created_at')})`);
-        conds.push(`(${dateMatch('t.updated_at')})`);
-        conds.push(`(${dateMatch('t.verified_at')})`);
-        conds.push(`EXISTS (SELECT 1 FROM tasks child WHERE child.parent_id = t.id AND (${dateMatch('child.updated_at')} OR ${dateMatch('child.created_at')} OR ${dateMatch('child.verified_at')}))`);
-
-        if (startCond && endCond) {
-          conds.push(`EXISTS (
-            SELECT 1 FROM task_daily_logs dl 
-            WHERE ${taskRefMatch}
-              AND ((${dateMatch('dl.created_at')}) OR (${dateMatch('dl.updated_at')}) OR (DATE(dl.log_date) >= DATE(${startCond}) AND DATE(dl.log_date) < DATE(${endCond})))
-          )`);
-        } else if (startCond) {
-          conds.push(`EXISTS (
-            SELECT 1 FROM task_daily_logs dl 
-            WHERE ${taskRefMatch}
-              AND ((${dateMatch('dl.created_at')}) OR (${dateMatch('dl.updated_at')}) OR DATE(dl.log_date) >= DATE(${startCond}))
-          )`);
-        } else if (endCond) {
-          conds.push(`EXISTS (
-            SELECT 1 FROM task_daily_logs dl 
-            WHERE ${taskRefMatch}
-              AND ((${dateMatch('dl.created_at')}) OR (${dateMatch('dl.updated_at')}) OR DATE(dl.log_date) < DATE(${endCond}))
-          )`);
-        }
-
-        conds.push(`EXISTS (
-          SELECT 1 FROM task_explanations te 
-          WHERE ${expRefMatch} AND (${dateMatch('te.created_at')})
-        )`);
-
-        conds.push(`EXISTS (
-          SELECT 1 FROM admin_comments ac 
-          WHERE ${acRefMatch} AND (${dateMatch('ac.created_at')})
-        )`);
-
-        sql += ` AND (${conds.join(' OR ')})`;
       }
     }
 
