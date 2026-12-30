@@ -617,7 +617,7 @@ export default function AdminDashboard({ user }) {
   const upakaramPillarCount = workBaseTasks.filter(t => t.pillar === 'upakaram').length;
 
   const displayedTasks = workBaseTasks.filter(t => {
-    if (dateRangeFilter || pillarFilter === 'all' || !pillarFilter) return true;
+    if (pillarFilter === 'all' || !pillarFilter) return true;
     if (pillarFilter === 'general' && t.pillar && t.pillar !== 'general') return false;
     if (pillarFilter === 'vishwas' && t.pillar !== 'vishwas') return false;
     if (pillarFilter === 'avishkar' && t.pillar !== 'avishkar') return false;
