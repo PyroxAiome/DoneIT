@@ -58,6 +58,9 @@ const initDatabase = async () => {
     await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS can_verify_tasks BOOLEAN DEFAULT FALSE');
     await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS can_manage_users BOOLEAN DEFAULT FALSE');
     await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS can_manage_projects BOOLEAN DEFAULT FALSE');
+    await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS can_manage_ratings BOOLEAN DEFAULT FALSE');
+    await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS can_manage_targets BOOLEAN DEFAULT FALSE');
+    await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS included_in_ratings BOOLEAN DEFAULT TRUE');
     await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS can_view_tech_profiles BOOLEAN DEFAULT NULL');
     await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS can_view_sales_profiles BOOLEAN DEFAULT NULL');
 
@@ -723,7 +726,204 @@ const initDatabase = async () => {
     CREATE INDEX IF NOT EXISTS idx_notifications_lead_id ON notifications(lead_id);
     CREATE INDEX IF NOT EXISTS idx_employee_admin_notes_user_id ON employee_admin_notes(user_id);
     CREATE INDEX IF NOT EXISTS idx_employee_admin_notes_admin_id ON employee_admin_notes(admin_id);
+
+    -- ── Monthly Employee Variable Pay Ratings (1 = Highest, 5 = Lowest) ──
+    CREATE TABLE IF NOT EXISTS rating_criteria (
+      id SERIAL PRIMARY KEY,
+      name TEXT NOT NULL,
+      description TEXT DEFAULT '',
+      weightage INTEGER NOT NULL DEFAULT 10,
+      score_map JSONB NOT NULL DEFAULT '{"1":10,"2":8,"3":6,"4":4,"5":2}'::jsonb,
+      sort_order INTEGER DEFAULT 0,
+      is_active BOOLEAN DEFAULT TRUE,
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS employee_monthly_ratings (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      rating_month TEXT NOT NULL,
+      improvement_note TEXT DEFAULT '',
+      rated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      is_official BOOLEAN DEFAULT TRUE,
+      is_employee_of_month BOOLEAN DEFAULT FALSE,
+      eotm_note TEXT DEFAULT '',
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS employee_monthly_rating_scores (
+      id SERIAL PRIMARY KEY,
+      rating_id INTEGER NOT NULL REFERENCES employee_monthly_ratings(id) ON DELETE CASCADE,
+      criterion_id INTEGER NOT NULL REFERENCES rating_criteria(id) ON DELETE CASCADE,
+      score INTEGER NOT NULL CHECK(score >= 1 AND score <= 5),
+      UNIQUE(rating_id, criterion_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS rating_concerns (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      rating_month TEXT NOT NULL,
+      criterion_id INTEGER REFERENCES rating_criteria(id) ON DELETE SET NULL,
+      raised_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      admin_score INTEGER,
+      suggested_score INTEGER CHECK(suggested_score IS NULL OR (suggested_score >= 1 AND suggested_score <= 5)),
+      reason TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open', 'accepted', 'dismissed')),
+      admin_reply TEXT DEFAULT '',
+      resolved_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      resolved_at TIMESTAMP,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS rating_notes (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      rating_month TEXT NOT NULL,
+      note TEXT NOT NULL,
+      author_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      is_official BOOLEAN DEFAULT TRUE,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+
+    -- ── Monthly Employee Targets (Standalone, Private, Manual Actuals) ──
+    CREATE TABLE IF NOT EXISTS employee_monthly_targets (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      target_month TEXT NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT DEFAULT '',
+      target_value REAL NOT NULL DEFAULT 100,
+      actual_value REAL NOT NULL DEFAULT 0,
+      unit TEXT DEFAULT '%',
+      weightage INTEGER NOT NULL DEFAULT 100,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'in_progress', 'achieved', 'partial', 'missed')),
+      employee_note TEXT DEFAULT '',
+      admin_note TEXT DEFAULT '',
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_emp_monthly_ratings_month ON employee_monthly_ratings(rating_month);
+    CREATE INDEX IF NOT EXISTS idx_emp_monthly_ratings_user ON employee_monthly_ratings(user_id);
+    CREATE INDEX IF NOT EXISTS idx_emp_rating_scores_rating ON employee_monthly_rating_scores(rating_id);
+    CREATE INDEX IF NOT EXISTS idx_rating_concerns_month ON rating_concerns(rating_month);
+    CREATE INDEX IF NOT EXISTS idx_rating_concerns_user ON rating_concerns(user_id);
+    CREATE INDEX IF NOT EXISTS idx_rating_notes_user_month ON rating_notes(user_id, rating_month);
+    CREATE INDEX IF NOT EXISTS idx_emp_monthly_targets_month ON employee_monthly_targets(target_month);
+    CREATE INDEX IF NOT EXISTS idx_emp_monthly_targets_user ON employee_monthly_targets(user_id);
   `);
+
+  // Migrate existing rating tables to Variable Pay 1–5 + separate official vs reviewer ratings
+  try {
+    await pool.query(`
+      ALTER TABLE rating_criteria ADD COLUMN IF NOT EXISTS weightage INTEGER NOT NULL DEFAULT 10;
+      ALTER TABLE rating_criteria ADD COLUMN IF NOT EXISTS score_map JSONB NOT NULL DEFAULT '{"1":10,"2":8,"3":6,"4":4,"5":2}'::jsonb;
+
+      ALTER TABLE employee_monthly_ratings ADD COLUMN IF NOT EXISTS is_official BOOLEAN DEFAULT TRUE;
+      ALTER TABLE employee_monthly_ratings ADD COLUMN IF NOT EXISTS is_employee_of_month BOOLEAN DEFAULT FALSE;
+      ALTER TABLE employee_monthly_ratings ADD COLUMN IF NOT EXISTS eotm_note TEXT DEFAULT '';
+      UPDATE employee_monthly_ratings SET is_official = TRUE WHERE is_official IS NULL;
+
+      INSERT INTO rating_notes (user_id, rating_month, note, author_id, is_official, created_at)
+      SELECT r.user_id, r.rating_month, TRIM(r.improvement_note), r.rated_by, COALESCE(r.is_official, TRUE), COALESCE(r.updated_at, r.created_at, CURRENT_TIMESTAMP)
+      FROM employee_monthly_ratings r
+      WHERE TRIM(COALESCE(r.improvement_note, '')) != ''
+        AND NOT EXISTS (
+          SELECT 1 FROM rating_notes rn
+          WHERE rn.user_id = r.user_id
+            AND rn.rating_month = r.rating_month
+            AND rn.is_official = COALESCE(r.is_official, TRUE)
+            AND COALESCE(rn.author_id, 0) = COALESCE(r.rated_by, 0)
+        );
+
+      ALTER TABLE employee_monthly_ratings DROP CONSTRAINT IF EXISTS employee_monthly_ratings_user_id_rating_month_key;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_emr_official_unique ON employee_monthly_ratings (user_id, rating_month) WHERE is_official = TRUE;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_emr_reviewer_unique ON employee_monthly_ratings (user_id, rating_month, rated_by) WHERE is_official = FALSE;
+
+      ALTER TABLE employee_monthly_rating_scores DROP CONSTRAINT IF EXISTS employee_monthly_rating_scores_score_check;
+      ALTER TABLE employee_monthly_rating_scores ADD CONSTRAINT employee_monthly_rating_scores_score_check CHECK(score >= 1 AND score <= 5);
+    `);
+
+    const MAP_40 = { 1: 40, 2: 35, 3: 30, 4: 20, 5: 10 };
+    const MAP_20 = { 1: 20, 2: 17, 3: 15, 4: 7, 5: 5 };
+    const MAP_10 = { 1: 10, 2: 8, 3: 6, 4: 4, 5: 2 };
+
+    const variablePayDefaults = [
+      {
+        matchNames: ['Performance', 'Performance / Achievement of Responsibilities'],
+        name: 'Performance / Achievement of Responsibilities',
+        description: 'Actual work undertaken, measurable results, quality & timely delivery',
+        weightage: 40,
+        score_map: MAP_40,
+        sort_order: 1
+      },
+      {
+        matchNames: ['Punctuality', 'Attendance and Punctuality'],
+        name: 'Attendance and Punctuality',
+        description: 'Attendance regularity, standups, and meeting deadlines on time',
+        weightage: 20,
+        score_map: MAP_20,
+        sort_order: 2
+      },
+      {
+        matchNames: ['Behaviour & Attitude', 'Attitude and Behaviour'],
+        name: 'Attitude and Behaviour',
+        description: 'Professionalism, teamwork, communication, and ownership',
+        weightage: 10,
+        score_map: MAP_10,
+        sort_order: 3
+      },
+      {
+        matchNames: ['Training Material / Knowledge Creation'],
+        name: 'Training Material / Knowledge Creation',
+        description: 'SOPs, documentation, guides, and knowledge sharing contributions',
+        weightage: 10,
+        score_map: MAP_10,
+        sort_order: 4
+      },
+      {
+        matchNames: ['Skill Upgradation / Training Achievement'],
+        name: 'Skill Upgradation / Training Achievement',
+        description: 'Learning new skills, completing trainings, and applying improvements',
+        weightage: 10,
+        score_map: MAP_10,
+        sort_order: 5
+      },
+      {
+        matchNames: ['Special Effort', 'Special Efforts – Innovation, Quality, Customer Satisfaction etc.'],
+        name: 'Special Efforts – Innovation, Quality, Customer Satisfaction etc.',
+        description: 'Innovation, quality breakthroughs, and exceptional customer satisfaction',
+        weightage: 10,
+        score_map: MAP_10,
+        sort_order: 6
+      }
+    ];
+
+    const { rows: existingCrit } = await pool.query('SELECT id, name, weightage FROM rating_criteria');
+    for (const def of variablePayDefaults) {
+      const found = existingCrit.find(c => def.matchNames.some(m => m.toLowerCase() === c.name.trim().toLowerCase()));
+      if (found) {
+        const needsRename = found.name !== def.name && ['Performance', 'Punctuality', 'Behaviour & Attitude', 'Special Effort'].includes(found.name);
+        if (needsRename) {
+          await pool.query(
+            'UPDATE rating_criteria SET name = $1, description = $2, weightage = $3, score_map = $4::jsonb, sort_order = $5 WHERE id = $6',
+            [def.name, def.description, def.weightage, JSON.stringify(def.score_map), def.sort_order, found.id]
+          );
+        }
+      } else {
+        await pool.query(
+          'INSERT INTO rating_criteria (name, description, weightage, score_map, sort_order, is_active) VALUES ($1, $2, $3, $4::jsonb, $5, true)',
+          [def.name, def.description, def.weightage, JSON.stringify(def.score_map), def.sort_order]
+        );
+      }
+    }
+  } catch (rcErr) {
+    console.log('Variable Pay rating migration note:', rcErr.message);
+  }
 
   // ── Seed / Ensure Default Master Items ──────────────────────────
   const requiredMasterItems = [

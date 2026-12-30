@@ -5,6 +5,8 @@ import fs from 'fs';
 import path from 'path';
 import multer from 'multer';
 import db from './db.js';
+import { createRatingsRouter } from './ratingsRoutes.js';
+import { createTargetsRouter } from './targetsRoutes.js';
 
 const router = Router();
 const JWT_SECRET = process.env.JWT_SECRET || 'doneit-super-secret-key-2026';
@@ -245,6 +247,9 @@ router.get('/auth/me', auth, async (req, res) => {
         COALESCE(can_verify_tasks, false) as can_verify_tasks,
         COALESCE(can_manage_users, false) as can_manage_users,
         COALESCE(can_manage_projects, false) as can_manage_projects,
+        COALESCE(can_manage_ratings, false) as can_manage_ratings,
+        COALESCE(can_manage_targets, false) as can_manage_targets,
+        COALESCE(included_in_ratings, true) as included_in_ratings,
         COALESCE(can_view_tech_profiles, role NOT IN ('sales_manager', 'sales_executive')) as can_view_tech_profiles,
         COALESCE(can_view_sales_profiles, role IN ('admin', 'sales_manager', 'sales_executive')) as can_view_sales_profiles,
         created_at
@@ -304,6 +309,7 @@ router.put('/users/:id/permissions', auth, adminOnly, async (req, res) => {
       can_access_nirantar, can_access_saksham, can_access_upakaram, can_access_sales,
       can_access_general_leads, can_access_order_lakshya, can_access_billing_lakshya, can_access_collection_lakshya,
       can_create_tasks, can_edit_tasks, can_delete_tasks, can_verify_tasks, can_manage_users, can_manage_projects,
+      can_manage_ratings, can_manage_targets, included_in_ratings,
       can_view_tech_profiles, can_view_sales_profiles,
       is_super_admin
     } = req.body;
@@ -328,8 +334,11 @@ router.put('/users/:id/permissions', auth, adminOnly, async (req, res) => {
           can_manage_projects = COALESCE($14, can_manage_projects),
           is_super_admin = $15,
           can_view_tech_profiles = COALESCE($16, can_view_tech_profiles),
-          can_view_sales_profiles = COALESCE($17, can_view_sales_profiles)
-      WHERE id = $18
+          can_view_sales_profiles = COALESCE($17, can_view_sales_profiles),
+          can_manage_ratings = COALESCE($18, can_manage_ratings),
+          can_manage_targets = COALESCE($19, can_manage_targets),
+          included_in_ratings = COALESCE($20, included_in_ratings)
+      WHERE id = $21
     `, [
       can_access_nirantar !== undefined ? Boolean(can_access_nirantar) : null,
       can_access_saksham !== undefined ? Boolean(can_access_saksham) : null,
@@ -348,6 +357,9 @@ router.put('/users/:id/permissions', auth, adminOnly, async (req, res) => {
       Boolean(newIsSuperAdmin),
       can_view_tech_profiles !== undefined ? Boolean(can_view_tech_profiles) : null,
       can_view_sales_profiles !== undefined ? Boolean(can_view_sales_profiles) : null,
+      can_manage_ratings !== undefined ? Boolean(can_manage_ratings) : null,
+      can_manage_targets !== undefined ? Boolean(can_manage_targets) : null,
+      included_in_ratings !== undefined ? Boolean(included_in_ratings) : null,
       id
     ]);
 
@@ -356,6 +368,7 @@ router.put('/users/:id/permissions', auth, adminOnly, async (req, res) => {
         can_access_nirantar, can_access_saksham, can_access_upakaram, can_access_sales, 
         can_access_general_leads, can_access_order_lakshya, can_access_billing_lakshya, can_access_collection_lakshya,
         is_super_admin, can_create_tasks, can_edit_tasks, can_delete_tasks, can_verify_tasks, can_manage_users, can_manage_projects,
+        can_manage_ratings, can_manage_targets, included_in_ratings,
         can_view_tech_profiles, can_view_sales_profiles
       FROM users WHERE id = $1
     `, [id]);
@@ -391,6 +404,9 @@ router.get('/employees', auth, async (req, res) => {
         COALESCE(u.can_verify_tasks, false) as can_verify_tasks,
         COALESCE(u.can_manage_users, false) as can_manage_users,
         COALESCE(u.can_manage_projects, false) as can_manage_projects,
+        COALESCE(u.can_manage_ratings, false) as can_manage_ratings,
+        COALESCE(u.can_manage_targets, false) as can_manage_targets,
+        COALESCE(u.included_in_ratings, true) as included_in_ratings,
         COALESCE(u.can_view_tech_profiles, u.role NOT IN ('sales_manager', 'sales_executive')) as can_view_tech_profiles,
         COALESCE(u.can_view_sales_profiles, u.role IN ('admin', 'sales_manager', 'sales_executive')) as can_view_sales_profiles,
         u.manual_training_level,
@@ -5737,6 +5753,12 @@ router.get('/sales/stats', auth, salesAccessOnly, async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+
+// ─── MONTHLY EMPLOYEE VARIABLE PAY RATINGS (1 = Highest, 5 = Lowest) ───
+router.use('/ratings', createRatingsRouter({ db, auth, adminOnly, createNotification }));
+
+// ─── MONTHLY EMPLOYEE TARGETS (Standalone, Private, Manual Actuals) ────
+router.use('/targets', createTargetsRouter({ db, auth, adminOnly, createNotification }));
 
 export default router;
 

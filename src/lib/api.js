@@ -630,4 +630,110 @@ export const api = {
     request(`/employees/${employeeId}/admin-notes/${noteId}`, {
       method: 'DELETE',
     }),
+
+  // Monthly Employee Ratings System (1 = Highest, 5 = Lowest)
+  getRatingCriteria: (includeInactive = false) =>
+    request(`/ratings/criteria${includeInactive ? '?include_inactive=true' : ''}`),
+  createRatingCriterion: (data) =>
+    request('/ratings/criteria', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  updateRatingCriterion: (id, data) =>
+    request(`/ratings/criteria/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  deleteRatingCriterion: (id) =>
+    request(`/ratings/criteria/${id}`, { method: 'DELETE' }),
+  getRatingRaters: () => request('/ratings/raters'),
+  updateRatingRater: (userId, can_manage_ratings) =>
+    request(`/ratings/raters/${userId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ can_manage_ratings }),
+    }),
+  getRatingMembers: () => request('/ratings/members'),
+  updateRatingMember: (userId, included_in_ratings) =>
+    request(`/ratings/members/${userId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ included_in_ratings }),
+    }),
+  getMyRatings: () => request('/ratings/me'),
+  getRatingsOverview: (month = '') =>
+    request(`/ratings/overview${month ? `?month=${encodeURIComponent(month)}` : ''}`),
+  saveRatingEntry: (data) =>
+    request('/ratings/entry', {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  addRatingNote: (data) =>
+    request('/ratings/notes', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  getEmployeeOfTheMonth: (month = '') =>
+    request(`/ratings/employee-of-the-month${month ? `?month=${encodeURIComponent(month)}` : ''}`),
+  toggleEmployeeOfTheMonth: (data) =>
+    request('/ratings/eotm', {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  raiseRatingConcern: (data) =>
+    request('/ratings/concerns', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  resolveRatingConcern: (concernId, data) =>
+    request(`/ratings/concerns/${concernId}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  downloadRatingsExcel: async (month) => {
+    const token = getToken();
+    const res = await fetch(`/api/ratings/export?month=${encodeURIComponent(month)}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      let msg = 'Failed to download Excel report';
+      try { const j = await res.json(); msg = j.error || msg; } catch {}
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `DoneIt_Employee_Ratings_${month}.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
+  },
+
+  // Monthly Employee Targets (Standalone, Private, Manual Actuals)
+  getMyTargets: () => request('/targets/me'),
+  getTargetsOverview: (month = '') =>
+    request(`/targets/overview${month ? `?month=${encodeURIComponent(month)}` : ''}`),
+  createTarget: (data) =>
+    request('/targets', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  updateTarget: (id, data) =>
+    request(`/targets/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  deleteTarget: (id) =>
+    request(`/targets/${id}`, { method: 'DELETE' }),
+  copyTargetsMonth: (data) =>
+    request('/targets/copy-month', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  getTargetVerifiers: () => request('/targets/verifiers'),
+  updateTargetVerifier: (userId, can_manage_targets) =>
+    request(`/targets/verifiers/${userId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ can_manage_targets }),
+    }),
 };

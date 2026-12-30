@@ -1,6 +1,7 @@
 import { useState, useEffect, createContext, useContext } from 'react';
 import { api } from './lib/api';
 import Header from './components/Header';
+import EmployeeOfTheMonthBanner from './components/EmployeeOfTheMonthBanner';
 import LoginPage from './components/LoginPage';
 import AdminDashboard from './components/AdminDashboard';
 import ManagerDashboard from './components/ManagerDashboard';
@@ -72,6 +73,7 @@ export default function App() {
     <AuthContext.Provider value={user}>
       <div className="min-h-screen bg-gray-100">
         <Header user={user} onLogout={handleLogout} onChangePassword={() => setShowChangePassword(true)} onViewTask={(task) => setDetailTask(task)} />
+        <EmployeeOfTheMonthBanner />
         <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
           {user.role === 'admin' && <AdminDashboard user={user} />}
           {user.role === 'manager' && <ManagerDashboard user={user} />}

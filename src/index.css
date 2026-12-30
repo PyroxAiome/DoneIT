@@ -29,3 +29,22 @@
     @apply w-full bg-white border border-gray-300 rounded-lg px-3 py-2 text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-amber-400/50 focus:border-amber-400 transition-all;
   }
 }
+
+@keyframes eotm-marquee {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.eotm-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: eotm-marquee 26s linear infinite;
+}
+
+.eotm-marquee-wrap:hover .eotm-marquee-track {
+  animation-play-state: paused;
+}

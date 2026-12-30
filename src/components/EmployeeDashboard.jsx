@@ -5,17 +5,21 @@ import TaskModal from './TaskModal';
 import ConfirmDeleteModal from './ConfirmDeleteModal';
 import TaskDetailModal from './TaskDetailModal';
 import TaskVerificationModal from './TaskVerificationModal';
-import { Search, ListTodo, Plus, CheckCircle, Users, X, FolderGit2, ShieldCheck, TrendingUp, Clock, MessageSquare } from 'lucide-react';
+import { Search, ListTodo, Plus, CheckCircle, Users, X, FolderGit2, ShieldCheck, TrendingUp, Clock, MessageSquare, Award, Target } from 'lucide-react';
 import ProjectsList from './ProjectsList';
 import ProjectDetail from './ProjectDetail';
 import TaskKanbanBoard from './TaskKanbanBoard';
 import SalesDashboard from './SalesDashboard';
+import RatingsTab from './RatingsTab';
+import TargetsTab from './TargetsTab';
 
 const tabs = [
   { id: 'projects', label: 'Projects', icon: FolderGit2 },
   { id: 'work', label: 'Work', icon: ListTodo },
   { id: 'to_verify', label: 'To Verify', icon: Clock },
   { id: 'sales', label: 'Sales', icon: TrendingUp },
+  { id: 'targets', label: 'Targets', icon: Target },
+  { id: 'ratings', label: 'Ratings', icon: Award },
   { id: 'completed', label: 'Completed', icon: CheckCircle },
   { id: 'feedback', label: 'Admin Feedback', icon: MessageSquare },
   { id: 'team', label: 'Team', icon: Users },
@@ -164,7 +168,7 @@ export default function EmployeeDashboard({ user }) {
         return;
       }
 
-      if (['projects', 'all', 'work', 'sales', 'to_verify', 'completed', 'assigned_by_me', 'verified', 'team', 'feedback'].includes(tabId)) {
+      if (['projects', 'all', 'work', 'sales', 'targets', 'ratings', 'to_verify', 'completed', 'assigned_by_me', 'verified', 'team', 'feedback'].includes(tabId)) {
         setActiveTab(tabId);
         if (tabId !== 'projects') setSelectedProject(null);
         if (tabId !== 'sales') setSalesPersonFilter('');
@@ -724,6 +728,14 @@ export default function EmployeeDashboard({ user }) {
         </div>
       )}
 
+      {activeTab === 'targets' && !selectedEmp && (
+        <TargetsTab user={user} />
+      )}
+
+      {activeTab === 'ratings' && !selectedEmp && (
+        <RatingsTab user={user} />
+      )}
+
       {activeTab === 'sales' && userHasSales && (
         <SalesDashboard
           user={user}
@@ -733,7 +745,7 @@ export default function EmployeeDashboard({ user }) {
         />
       )}
 
-      {(activeTab === 'work' || activeTab === 'to_verify' || activeTab === 'completed' || activeTab === 'all' || activeTab === 'assigned_by_me' || activeTab === 'verified' || selectedEmp) && activeTab !== 'projects' && activeTab !== 'repeated_tasks' && activeTab !== 'sales' && activeTab !== 'feedback' && (
+      {(activeTab === 'work' || activeTab === 'to_verify' || activeTab === 'completed' || activeTab === 'all' || activeTab === 'assigned_by_me' || activeTab === 'verified' || selectedEmp) && activeTab !== 'projects' && activeTab !== 'repeated_tasks' && activeTab !== 'sales' && activeTab !== 'feedback' && activeTab !== 'ratings' && activeTab !== 'targets' && (
         <>
           {/* Work Pillars: General Tasks, Vishwas, Avishkar, Nirantar, Saksham */}
           <div className="flex items-center gap-2 p-1.5 bg-gray-100/90 rounded-xl border border-gray-200/80 w-fit flex-wrap mb-3 shadow-xs">

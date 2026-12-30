@@ -3,7 +3,7 @@ import { api } from '../lib/api';
 import { X, AlertCircle, Check } from 'lucide-react';
 
 export default function AddUserModal({ isOpen, onClose, onCreated, onUpdated, editingUser, employees = [] }) {
-  const [form, setForm] = useState({ name: '', email: '', password: '', role: 'employee', department: 'General', mentor_id: '', can_access_sales: false });
+  const [form, setForm] = useState({ name: '', email: '', password: '', role: 'employee', department: 'General', mentor_id: '', can_access_nirantar: false, can_access_saksham: false, can_access_upakaram: false, can_access_sales: false });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -16,6 +16,8 @@ export default function AddUserModal({ isOpen, onClose, onCreated, onUpdated, ed
         role: editingUser.role || 'employee',
         department: editingUser.department || 'General',
         mentor_id: editingUser.mentor_id || '',
+        can_access_nirantar: !!editingUser.can_access_nirantar,
+        can_access_saksham: !!editingUser.can_access_saksham,
         can_access_upakaram: !!editingUser.can_access_upakaram,
         can_access_sales: !!editingUser.can_access_sales,
         can_access_general_leads: editingUser.can_access_general_leads !== false,
@@ -28,6 +30,8 @@ export default function AddUserModal({ isOpen, onClose, onCreated, onUpdated, ed
     } else {
       setForm({
         name: '', email: '', password: '', role: 'employee', department: 'General', mentor_id: '',
+        can_access_nirantar: false,
+        can_access_saksham: false,
         can_access_upakaram: false,
         can_access_sales: false,
         can_access_general_leads: true,
@@ -63,6 +67,8 @@ export default function AddUserModal({ isOpen, onClose, onCreated, onUpdated, ed
   const reset = () => {
     setForm({
       name: '', email: '', password: '', role: 'employee', department: 'General', mentor_id: '',
+      can_access_nirantar: false,
+      can_access_saksham: false,
       can_access_upakaram: false,
       can_access_sales: false,
       can_access_general_leads: true,
@@ -96,8 +102,8 @@ export default function AddUserModal({ isOpen, onClose, onCreated, onUpdated, ed
       if (editingUser) {
         const updated = await api.updateUser(editingUser.id, payload);
         const permRes = await api.updateUserPermissions(editingUser.id, {
-          can_access_nirantar: editingUser.can_access_nirantar,
-          can_access_saksham: editingUser.can_access_saksham,
+          can_access_nirantar: form.can_access_nirantar,
+          can_access_saksham: form.can_access_saksham,
           can_access_upakaram: form.can_access_upakaram,
           can_access_sales: form.can_access_sales,
           can_access_general_leads: form.can_access_general_leads,
@@ -112,8 +118,8 @@ export default function AddUserModal({ isOpen, onClose, onCreated, onUpdated, ed
       } else {
         const user = await api.createUser(payload);
         const permRes = await api.updateUserPermissions(user.id, {
-          can_access_nirantar: false,
-          can_access_saksham: false,
+          can_access_nirantar: form.can_access_nirantar,
+          can_access_saksham: form.can_access_saksham,
           can_access_upakaram: form.can_access_upakaram,
           can_access_sales: form.can_access_sales,
           can_access_general_leads: form.can_access_general_leads,
@@ -194,6 +200,26 @@ export default function AddUserModal({ isOpen, onClose, onCreated, onUpdated, ed
           {/* Access Permission Toggle */}
           <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
             <label className="text-xs font-semibold text-slate-700 block">Module Access Permissions</label>
+            <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-700">
+              <input
+                type="checkbox"
+                checked={!!form.can_access_nirantar}
+                onChange={(e) => setForm({ ...form, can_access_nirantar: e.target.checked })}
+                className="w-4 h-4 text-amber-600 rounded focus:ring-amber-500"
+              />
+              <span className="font-semibold text-amber-900">🔁 Access Nirantar Track (Hiring &amp; Vacancies)</span>
+            </label>
+
+            <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-700">
+              <input
+                type="checkbox"
+                checked={!!form.can_access_saksham}
+                onChange={(e) => setForm({ ...form, can_access_saksham: e.target.checked })}
+                className="w-4 h-4 text-indigo-600 rounded focus:ring-indigo-500"
+              />
+              <span className="font-semibold text-indigo-900">⚡ Access Saksham Track (Skill Enablement)</span>
+            </label>
+
             <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-700">
               <input
                 type="checkbox"

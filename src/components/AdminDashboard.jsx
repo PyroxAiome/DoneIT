@@ -9,19 +9,23 @@ import {
   LayoutDashboard, Briefcase, Users, Plus, Search, Grid3X3, List,
   UserPlus, Trash2, Filter, ListTodo, CheckCircle,
   MessageSquare, X, Shield, Edit2, FolderGit2, ShieldCheck, TrendingUp,
-  User, AlertTriangle, ExternalLink, ShieldAlert, Building2, ArrowLeft
+  User, AlertTriangle, ExternalLink, ShieldAlert, Building2, ArrowLeft, Award, Target
 } from 'lucide-react';
 import ProjectsList from './ProjectsList';
 import ProjectDetail from './ProjectDetail';
 import SalesDashboard from './SalesDashboard';
 import SalesLeadDetailModal from './SalesLeadDetailModal';
 import TaskKanbanBoard from './TaskKanbanBoard';
+import RatingsTab from './RatingsTab';
+import TargetsTab from './TargetsTab';
 
 const tabs = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'projects', label: 'Projects', icon: FolderGit2 },
   { id: 'work', label: 'Work', icon: Briefcase },
   { id: 'sales', label: 'Sales', icon: TrendingUp },
+  { id: 'targets', label: 'Targets', icon: Target },
+  { id: 'ratings', label: 'Ratings', icon: Award },
   { id: 'completed', label: 'Completed', icon: CheckCircle },
   { id: 'team', label: 'Team', icon: Users },
   { id: 'admin', label: 'Admin', icon: Shield },
@@ -329,7 +333,7 @@ export default function AdminDashboard({ user }) {
       }
       const parts = hash.substring(1).split('/');
       const tabId = parts[0];
-      if (['overview', 'projects', 'all', 'work', 'sales', 'to_verify', 'completed', 'assigned_by_me', 'verified', 'team', 'admin', 'missed-pipelines', 'feedback'].includes(tabId)) {
+      if (['overview', 'projects', 'all', 'work', 'sales', 'targets', 'ratings', 'to_verify', 'completed', 'assigned_by_me', 'verified', 'team', 'admin', 'missed-pipelines', 'feedback'].includes(tabId)) {
         setActiveTab(tabId);
         if (tabId === 'projects') {
           if (parts[1]) {
@@ -400,14 +404,25 @@ export default function AdminDashboard({ user }) {
 
   const handleDeleteTask = async () => {
     if (deleteTask) {
-      try { await api.deleteTask(deleteTask.id); fetchAll(); } catch {}
+      const deletedId = deleteTask.id;
+      try {
+        await api.deleteTask(deletedId);
+        setTasks(prev => prev.filter(t => t.id !== deletedId));
+        api.getDashboardStats().then(setStats).catch(() => {});
+      } catch {}
       setDeleteTask(null);
     }
   };
 
   const handleDeleteUser = async () => {
     if (deleteUser) {
-      try { await api.deleteUser(deleteUser.id); fetchAll(); } catch {}
+      const deletedId = deleteUser.id;
+      try {
+        await api.deleteUser(deletedId);
+        setEmployees(prev => prev.filter(e => e.id !== deletedId));
+        setSelectedEmp(prev => (prev && prev.id === deletedId ? null : prev));
+        api.getDashboardStats().then(setStats).catch(() => {});
+      } catch {}
       setDeleteUser(null);
     }
   };
@@ -1043,6 +1058,14 @@ export default function AdminDashboard({ user }) {
         </div>
       )}
 
+      {activeTab === 'targets' && !selectedEmp && (
+        <TargetsTab user={user} />
+      )}
+
+      {activeTab === 'ratings' && !selectedEmp && (
+        <RatingsTab user={user} />
+      )}
+
       {activeTab === 'sales' && (
         <SalesDashboard
           user={user}
@@ -1052,7 +1075,7 @@ export default function AdminDashboard({ user }) {
         />
       )}
 
-      {(activeTab === 'work' || activeTab === 'all' || activeTab === 'to_verify' || activeTab === 'completed' || activeTab === 'assigned_by_me' || activeTab === 'verified' || selectedEmp) && activeTab !== 'sales' && activeTab !== 'projects' && activeTab !== 'overview' && activeTab !== 'team' && activeTab !== 'admin' && activeTab !== 'missed-pipelines' && activeTab !== 'feedback' && (
+      {(activeTab === 'work' || activeTab === 'all' || activeTab === 'to_verify' || activeTab === 'completed' || activeTab === 'assigned_by_me' || activeTab === 'verified' || selectedEmp) && activeTab !== 'sales' && activeTab !== 'projects' && activeTab !== 'overview' && activeTab !== 'team' && activeTab !== 'admin' && activeTab !== 'missed-pipelines' && activeTab !== 'feedback' && activeTab !== 'ratings' && activeTab !== 'targets' && (
         <div className="space-y-4">
 
 
@@ -1900,8 +1923,25 @@ export default function AdminDashboard({ user }) {
       <AddUserModal 
         isOpen={showUserModal} 
         onClose={() => { setShowUserModal(false); setEditingUser(null); }} 
-        onCreated={() => fetchAll(true)} 
-        onUpdated={() => fetchAll(true)}
+        onCreated={(newUser) => {
+          if (newUser?.id) {
+            setEmployees(prev =>
+              prev.some(e => e.id === newUser.id)
+                ? prev.map(e => e.id === newUser.id ? { ...e, ...newUser } : e)
+                : [...prev, newUser].sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+            );
+          } else {
+            fetchAll(true);
+          }
+        }} 
+        onUpdated={(updatedUser) => {
+          if (updatedUser?.id) {
+            setEmployees(prev => prev.map(e => e.id === updatedUser.id ? { ...e, ...updatedUser } : e));
+            setSelectedEmp(prev => (prev && prev.id === updatedUser.id ? { ...prev, ...updatedUser } : prev));
+          } else {
+            fetchAll(true);
+          }
+        }}
         editingUser={editingUser}
         employees={employees}
       />

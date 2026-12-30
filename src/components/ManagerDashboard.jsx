@@ -8,12 +8,14 @@ import TaskVerificationModal from './TaskVerificationModal';
 import {
   BarChart3, Users, CheckCircle, Plus, Search, Filter,
   ListTodo, User, LayoutGrid, X, FolderGit2, ShieldCheck, TrendingUp,
-  LayoutDashboard, Clock, MessageSquare
+  LayoutDashboard, Clock, MessageSquare, Award, Target
 } from 'lucide-react';
 import ProjectsList from './ProjectsList';
 import ProjectDetail from './ProjectDetail';
 import TaskKanbanBoard from './TaskKanbanBoard';
 import SalesDashboard from './SalesDashboard';
+import RatingsTab from './RatingsTab';
+import TargetsTab from './TargetsTab';
 
 const tabs = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -21,6 +23,8 @@ const tabs = [
   { id: 'work', label: 'Work', icon: ListTodo },
   { id: 'to_verify', label: 'To Verify', icon: Clock },
   { id: 'sales', label: 'Sales', icon: TrendingUp },
+  { id: 'targets', label: 'Targets', icon: Target },
+  { id: 'ratings', label: 'Ratings', icon: Award },
   { id: 'completed', label: 'Completed', icon: CheckCircle },
   { id: 'feedback', label: 'Admin Feedback', icon: MessageSquare },
   { id: 'team', label: 'Team', icon: Users },
@@ -229,7 +233,7 @@ export default function ManagerDashboard({ user }) {
       const parts = hash.substring(1).split('/');
       const tabId = parts[0];
 
-      if (['overview', 'projects', 'all', 'work', 'sales', 'to_verify', 'completed', 'assigned_by_me', 'verified', 'team', 'feedback'].includes(tabId)) {
+      if (['overview', 'projects', 'all', 'work', 'sales', 'targets', 'ratings', 'to_verify', 'completed', 'assigned_by_me', 'verified', 'team', 'feedback'].includes(tabId)) {
         setActiveTab(tabId);
         if (tabId === 'projects') {
           if (parts[1]) {
@@ -377,7 +381,12 @@ export default function ManagerDashboard({ user }) {
 
   const handleDeleteTask = async () => {
     if (deleteTask) {
-      try { await api.deleteTask(deleteTask.id); fetchAll(); } catch {}
+      const deletedId = deleteTask.id;
+      try {
+        await api.deleteTask(deletedId);
+        setTasks(prev => prev.filter(t => t.id !== deletedId));
+        api.getDashboardStats().then(setStats).catch(() => {});
+      } catch {}
       setDeleteTask(null);
     }
   };
@@ -895,6 +904,14 @@ export default function ManagerDashboard({ user }) {
         </div>
       )}
 
+      {activeTab === 'targets' && !selectedEmp && (
+        <TargetsTab user={user} />
+      )}
+
+      {activeTab === 'ratings' && !selectedEmp && (
+        <RatingsTab user={user} />
+      )}
+
       {activeTab === 'sales' && userHasSales && (
         <SalesDashboard
           user={user}
@@ -904,7 +921,7 @@ export default function ManagerDashboard({ user }) {
         />
       )}
 
-      {(activeTab === 'work' || activeTab === 'to_verify' || activeTab === 'completed' || selectedEmp) && activeTab !== 'projects' && activeTab !== 'sales' && activeTab !== 'feedback' && (
+      {(activeTab === 'work' || activeTab === 'to_verify' || activeTab === 'completed' || selectedEmp) && activeTab !== 'projects' && activeTab !== 'sales' && activeTab !== 'feedback' && activeTab !== 'ratings' && activeTab !== 'targets' && (
         <>
           {selectedEmp && (
             <div className="bg-amber-50 border border-amber-200/80 rounded-xl p-3 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs mb-4">

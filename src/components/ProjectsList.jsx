@@ -32,9 +32,9 @@ export default function ProjectsList({ user, onProjectSelect }) {
   const [showDelete, setShowDelete] = useState(false);
   const [projectToDelete, setProjectToDelete] = useState(null);
 
-  const loadProjects = async () => {
+  const loadProjects = async (isSilent = false) => {
     try {
-      setLoading(true);
+      if (!isSilent && projects.length === 0) setLoading(true);
       const data = await api.getProjects();
       setProjects(data);
     } catch (err) {
@@ -244,7 +244,7 @@ export default function ProjectsList({ user, onProjectSelect }) {
           isOpen={showForm}
           onClose={() => setShowForm(false)}
           project={selectedProject}
-          onProjectSaved={loadProjects}
+          onProjectSaved={() => loadProjects(true)}
         />
       )}
 
