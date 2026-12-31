@@ -906,17 +906,8 @@ const initDatabase = async () => {
     ];
 
     const { rows: existingCrit } = await pool.query('SELECT id, name, weightage FROM rating_criteria');
-    for (const def of variablePayDefaults) {
-      const found = existingCrit.find(c => def.matchNames.some(m => m.toLowerCase() === c.name.trim().toLowerCase()));
-      if (found) {
-        const needsRename = found.name !== def.name && ['Performance', 'Punctuality', 'Behaviour & Attitude', 'Special Effort'].includes(found.name);
-        if (needsRename) {
-          await pool.query(
-            'UPDATE rating_criteria SET name = $1, description = $2, weightage = $3, score_map = $4::jsonb, sort_order = $5 WHERE id = $6',
-            [def.name, def.description, def.weightage, JSON.stringify(def.score_map), def.sort_order, found.id]
-          );
-        }
-      } else {
+    if (existingCrit.length === 0) {
+      for (const def of variablePayDefaults) {
         await pool.query(
           'INSERT INTO rating_criteria (name, description, weightage, score_map, sort_order, is_active) VALUES ($1, $2, $3, $4::jsonb, $5, true)',
           [def.name, def.description, def.weightage, JSON.stringify(def.score_map), def.sort_order]
