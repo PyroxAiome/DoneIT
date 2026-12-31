@@ -826,6 +826,8 @@ const initDatabase = async () => {
       ALTER TABLE employee_monthly_ratings ADD COLUMN IF NOT EXISTS is_official BOOLEAN DEFAULT TRUE;
       ALTER TABLE employee_monthly_ratings ADD COLUMN IF NOT EXISTS is_employee_of_month BOOLEAN DEFAULT FALSE;
       ALTER TABLE employee_monthly_ratings ADD COLUMN IF NOT EXISTS eotm_note TEXT DEFAULT '';
+      ALTER TABLE employee_monthly_ratings ADD COLUMN IF NOT EXISTS total_pct REAL DEFAULT NULL;
+      ALTER TABLE employee_monthly_ratings ADD COLUMN IF NOT EXISTS is_top_performer BOOLEAN DEFAULT FALSE;
       UPDATE employee_monthly_ratings SET is_official = TRUE WHERE is_official IS NULL;
 
       INSERT INTO rating_notes (user_id, rating_month, note, author_id, is_official, created_at)

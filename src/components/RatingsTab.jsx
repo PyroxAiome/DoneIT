@@ -181,6 +181,7 @@ export default function RatingsTab({ user }) {
 
   const [savingMap, setSavingMap] = useState({});
   const [savedMap, setSavedMap] = useState({});
+  const saveSeqRef = useRef({});
 
   // Row Detail Modal (Improvement Note + Separate Reviews + Concerns)
   const [activeRowUserId, setActiveRowUserId] = useState(null);
@@ -208,6 +209,19 @@ export default function RatingsTab({ user }) {
   const [membersList, setMembersList] = useState([]);
   const [memberSearch, setMemberSearch] = useState('');
   const [memberBusyMap, setMemberBusyMap] = useState({});
+
+  // Stored Monthly Top Performers (>80%) history
+  const [topPerformersHistory, setTopPerformersHistory] = useState([]);
+
+  // Fixed upward hover popover for truncated parameter & employee names (never clipped by overflow-x-auto)
+  const [hoveredTip, setHoveredTip] = useState(null);
+  const showHoverTip = (e, title, badge = '', subtitle = '') => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const rawX = rect.left + rect.width / 2;
+    const x = Math.max(140, Math.min((window.innerWidth || 1200) - 140, rawX));
+    setHoveredTip({ title, badge, subtitle, x, y: rect.top - 8 });
+  };
+  const hideHoverTip = () => setHoveredTip(null);
 
   const permissions = overview?.permissions || myData?.permissions || {
     isAdmin,
@@ -264,6 +278,10 @@ export default function RatingsTab({ user }) {
     const eotmWinners = rows
       .filter(r => r.is_employee_of_month)
       .map(r => ({ user_id: r.user_id, name: r.name, role: r.role, totalPct: r.totalPct, eotm_note: r.eotm_note }));
+    const topPerformers = rows
+      .filter(r => r.totalPct !== null && r.totalPct > 80)
+      .sort((a, b) => b.totalPct - a.totalPct)
+      .map(r => ({ user_id: r.user_id, name: r.name, role: r.role, totalPct: r.totalPct }));
     const below50TwoMonthsCount = rows.filter(r => r.lowStreak >= 3).length;
     const totalOpenConcerns = rows.reduce((s, r) => s + (r.openConcernsCount || 0), 0);
     const criteriaAverages = (criteria || []).map(c => {
@@ -280,6 +298,7 @@ export default function RatingsTab({ user }) {
       teamAvgPct,
       teamBand: getTeamBandLabel(teamAvgPct),
       eotmWinners,
+      topPerformers,
       below50TwoMonthsCount,
       totalOpenConcerns,
       criteriaAverages
@@ -315,75 +334,186 @@ export default function RatingsTab({ user }) {
     return () => { active = false; };
   }, [isAdmin, isHR, month, loadMyRatings, loadOverview]);
 
+  useEffect(() => {
+    if (viewMode === 'insights' && permissions.canViewAll) {
+      api.getTopPerformers()
+        .then(res => setTopPerformersHistory(res?.history || []))
+        .catch(() => {});
+    }
+  }, [viewMode, permissions.canViewAll, month]);
+
   const markSaved = (userId) => {
     setSavedMap(prev => ({ ...prev, [userId]: true }));
     setTimeout(() => setSavedMap(prev => ({ ...prev, [userId]: false })), 1500);
   };
 
-  const handleSaveEntry = async (row, nextScores, nextNote, notify = false) => {
-    const isEditingReview = !permissions.isAdmin && sheetMode === 'review';
-    if (isEditingReview && !row.canSubmitReview) return;
-    if (!isEditingReview && !row.canEditOfficial) return;
+  const computeLocalCalc = useCallback((scoresObj, criteriaList) => {
+    let earnedPoints = 0;
+    let totalWeightage = 0;
+    let filledCount = 0;
+    const pointsMap = {};
+    const scoreVals = [];
+    for (const c of (criteriaList || [])) {
+      const w = Number(c.weightage) || 0;
+      totalWeightage += w;
+      const s = Number(scoresObj?.[c.id]);
+      if (s >= 1 && s <= 5) {
+        const sMap = c.score_map || buildDefaultMap(w);
+        const pts = Number(sMap[s] ?? sMap[String(s)] ?? 0);
+        pointsMap[c.id] = pts;
+        earnedPoints += pts;
+        filledCount++;
+        scoreVals.push(s);
+      } else {
+        pointsMap[c.id] = null;
+      }
+    }
+    if (filledCount === 0) {
+      return { pointsMap, earnedPoints: null, totalWeightage, totalPct: null, avgScore: null, band: 'Not Rated', is_top_performer: false };
+    }
+    const roundedEarned = Math.round(earnedPoints * 10) / 10;
+    const totalPct = totalWeightage > 0 ? Math.round((earnedPoints / totalWeightage) * 1000) / 10 : null;
+    const avgScore = Math.round((scoreVals.reduce((a, b) => a + b, 0) / scoreVals.length) * 10) / 10;
+    return {
+      pointsMap,
+      earnedPoints: roundedEarned,
+      totalWeightage,
+      totalPct,
+      avgScore,
+      band: getTeamBandLabel(totalPct),
+      is_top_performer: totalPct !== null && totalPct > 80
+    };
+  }, []);
 
-    setSavingMap(prev => ({ ...prev, [row.user_id]: true }));
+  const handleSaveEntry = async (row, nextScores, nextNote, notify = false, scoresPatch = nextScores) => {
+    const isEditingReview = !permissions.isAdmin && sheetMode === 'review';
+    if (isEditingReview && !row.canSubmitReview) return false;
+    if (!isEditingReview && !row.canEditOfficial) return false;
+
+    const uid = row.user_id;
+    const seq = (saveSeqRef.current[uid] || 0) + 1;
+    saveSeqRef.current[uid] = seq;
+
+    // Clean snapshot of this single row for rollback if server fails
+    const prevRowSnapshot = row;
+
+    // 1. Instant 0ms optimistic update (zero wait for server round-trip!)
+    setOverview(prev => {
+      if (!prev) return prev;
+      const calc = computeLocalCalc(nextScores, prev.criteria);
+      const nextRows = prev.rows.map(r => {
+        if (Number(r.user_id) !== Number(uid)) return r;
+        if (isEditingReview) {
+          const updatedReview = {
+            ...(r.myReview || { rated_by: user.id, rated_by_name: user.name || 'Reviewer', rated_by_role: user.role || '' }),
+            scores: nextScores,
+            pointsMap: calc.pointsMap,
+            earnedPoints: calc.earnedPoints,
+            totalPct: calc.totalPct,
+            improvement_note: nextNote !== undefined ? nextNote : (r.myReview?.improvement_note || '')
+          };
+          const others = (r.reviewerRatings || []).filter(rv => Number(rv.rated_by) !== Number(user.id));
+          return { ...r, myReview: updatedReview, reviewerRatings: [updatedReview, ...others] };
+        }
+        return {
+          ...r,
+          scores: nextScores,
+          pointsMap: calc.pointsMap,
+          earnedPoints: calc.earnedPoints,
+          totalWeightage: calc.totalWeightage,
+          totalPct: calc.totalPct,
+          avgScore: calc.avgScore,
+          band: calc.band,
+          is_top_performer: calc.is_top_performer,
+          improvement_note: nextNote !== undefined ? nextNote : r.improvement_note
+        };
+      });
+      return {
+        ...prev,
+        rows: nextRows,
+        summary: isEditingReview ? prev.summary : recomputeSummary(nextRows, prev.criteria, prev.summary)
+      };
+    });
+
+    setSavingMap(prev => ({ ...prev, [uid]: true }));
     setError('');
     try {
+      // 2. Send ONLY the changed score(s) so backend runs 1 upsert instead of 6!
       const saved = await api.saveRatingEntry({
-        user_id: row.user_id,
+        user_id: uid,
         rating_month: month,
-        scores: nextScores,
+        scores: scoresPatch,
         improvement_note: nextNote,
         notify: !isEditingReview && notify
       });
-      setOverview(prev => {
-        if (!prev) return prev;
-        const nextRows = prev.rows.map(r => {
-          if (Number(r.user_id) !== Number(row.user_id)) return r;
-          if (isEditingReview) {
-            const updatedReview = {
+
+      // Ignore stale responses if the user already clicked another score on this row
+      if (saveSeqRef.current[uid] === seq) {
+        setOverview(prev => {
+          if (!prev) return prev;
+          const nextRows = prev.rows.map(r => {
+            if (Number(r.user_id) !== Number(uid)) return r;
+            if (isEditingReview) {
+              const updatedReview = {
+                rating_id: saved.rating_id,
+                rated_by: user.id,
+                rated_by_name: user.name || 'Reviewer',
+                rated_by_role: user.role || '',
+                scores: saved.scores || {},
+                pointsMap: saved.pointsMap || {},
+                earnedPoints: saved.earnedPoints,
+                totalPct: saved.totalPct,
+                improvement_note: saved.improvement_note ?? nextNote ?? r.myReview?.improvement_note ?? '',
+                updated_at: saved.updated_at
+              };
+              const others = (r.reviewerRatings || []).filter(rv => Number(rv.rated_by) !== Number(user.id));
+              return { ...r, myReview: updatedReview, reviewerRatings: [updatedReview, ...others] };
+            }
+            return {
+              ...r,
               rating_id: saved.rating_id,
-              rated_by: user.id,
-              rated_by_name: user.name || 'Reviewer',
-              rated_by_role: user.role || '',
               scores: saved.scores || {},
               pointsMap: saved.pointsMap || {},
               earnedPoints: saved.earnedPoints,
+              totalWeightage: saved.totalWeightage ?? r.totalWeightage,
               totalPct: saved.totalPct,
-              improvement_note: saved.improvement_note ?? nextNote ?? '',
-              updated_at: saved.updated_at
+              avgScore: saved.avgScore,
+              band: saved.band || getTeamBandLabel(saved.totalPct),
+              is_top_performer: saved.is_top_performer ?? (saved.totalPct !== null && saved.totalPct > 80),
+              improvement_note: saved.improvement_note ?? nextNote ?? r.improvement_note ?? '',
+              updated_at: saved.updated_at,
+              rated_by_name: user.name || r.rated_by_name
             };
-            const others = (r.reviewerRatings || []).filter(rv => Number(rv.rated_by) !== Number(user.id));
-            return { ...r, myReview: updatedReview, reviewerRatings: [updatedReview, ...others] };
-          }
+          });
           return {
-            ...r,
-            rating_id: saved.rating_id,
-            scores: saved.scores || {},
-            pointsMap: saved.pointsMap || {},
-            earnedPoints: saved.earnedPoints,
-            totalWeightage: saved.totalWeightage ?? r.totalWeightage,
-            totalPct: saved.totalPct,
-            avgScore: saved.avgScore,
-            band: saved.band || getTeamBandLabel(saved.totalPct),
-            improvement_note: saved.improvement_note ?? nextNote ?? '',
-            updated_at: saved.updated_at,
-            rated_by_name: user.name || r.rated_by_name
+            ...prev,
+            rows: nextRows,
+            summary: isEditingReview ? prev.summary : recomputeSummary(nextRows, prev.criteria, prev.summary)
           };
         });
-        return {
-          ...prev,
-          rows: nextRows,
-          summary: isEditingReview ? prev.summary : recomputeSummary(nextRows, prev.criteria, prev.summary)
-        };
-      });
-      if (!isEditingReview && Number(row.user_id) === Number(user.id)) loadMyRatings();
-      markSaved(row.user_id);
+        if (!isEditingReview && Number(uid) === Number(user.id)) loadMyRatings();
+        markSaved(uid);
+      }
       return true;
     } catch (err) {
+      // Roll back ONLY if this is still the latest attempt for this row
+      if (saveSeqRef.current[uid] === seq && prevRowSnapshot) {
+        setOverview(prev => {
+          if (!prev) return prev;
+          const nextRows = prev.rows.map(r => (Number(r.user_id) === Number(uid) ? prevRowSnapshot : r));
+          return {
+            ...prev,
+            rows: nextRows,
+            summary: isEditingReview ? prev.summary : recomputeSummary(nextRows, prev.criteria, prev.summary)
+          };
+        });
+      }
       setError(err.message || 'Failed to save rating');
       return false;
     } finally {
-      setSavingMap(prev => ({ ...prev, [row.user_id]: false }));
+      if (saveSeqRef.current[uid] === seq) {
+        setSavingMap(prev => ({ ...prev, [uid]: false }));
+      }
     }
   };
 
@@ -393,7 +523,7 @@ export default function RatingsTab({ user }) {
     const current = currentScores[criterionId];
     const nextVal = Number(current) === Number(value) ? null : value;
     const nextScores = { ...currentScores, [criterionId]: nextVal };
-    handleSaveEntry(row, nextScores, undefined, false);
+    handleSaveEntry(row, nextScores, undefined, false, { [criterionId]: nextVal });
   };
 
   const openRowModal = (row, tab = 'note') => {
@@ -797,6 +927,11 @@ export default function RatingsTab({ user }) {
                         <Trophy className="w-3 h-3 text-amber-600" /> Employee of the Month
                       </span>
                     )}
+                    {activeEntry.is_top_performer && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        <Sparkles className="w-3 h-3 text-emerald-600" /> Top Performer (&gt;80%)
+                      </span>
+                    )}
                   </div>
                   <p className="text-xs text-gray-500 mt-0.5">Rated by {activeEntry.rated_by_name}</p>
                 </div>
@@ -1145,7 +1280,7 @@ export default function RatingsTab({ user }) {
       {/* ── CLEAN NATIVE SHEET TABLE (Single Sticky Column, Zero Overlap) ─ */}
       {viewMode === 'sheet' && (
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto" onScroll={hideHoverTip}>
             <table className="w-full text-xs border-collapse">
               <thead>
                 <tr className="bg-gray-50 border-b border-gray-200 text-gray-600">
@@ -1153,7 +1288,12 @@ export default function RatingsTab({ user }) {
                     Employee
                   </th>
                   {criteria.map(c => (
-                    <th key={c.id} className="py-2.5 px-2 text-center font-semibold min-w-[138px]" title={c.name}>
+                    <th
+                      key={c.id}
+                      onMouseEnter={(e) => showHoverTip(e, c.name, `${c.weightage}%`, c.description || '')}
+                      onMouseLeave={hideHoverTip}
+                      className="py-2.5 px-2 text-center font-semibold min-w-[138px] cursor-default hover:bg-gray-100/80 transition-colors"
+                    >
                       <div className="text-gray-700 leading-tight">{getShortParamName(c.name)}</div>
                       <span className="inline-block mt-0.5 text-[10px] font-medium px-1.5 py-0.2 rounded bg-amber-50 text-amber-700 border border-amber-200/70">
                         {c.weightage}%
@@ -1194,7 +1334,13 @@ export default function RatingsTab({ user }) {
                             <span className="text-[11px] text-gray-400 w-4 shrink-0">{idx + 1}.</span>
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5">
-                                <span className="font-semibold text-gray-900 truncate max-w-[115px]">{row.name}</span>
+                                <span
+                                  onMouseEnter={(e) => showHoverTip(e, row.name, formatRole(row.role), row.department || '')}
+                                  onMouseLeave={hideHoverTip}
+                                  className="font-semibold text-gray-900 truncate max-w-[115px]"
+                                >
+                                  {row.name}
+                                </span>
                                 {isSelf && (
                                   <span className="text-[9px] font-semibold px-1 py-0.2 rounded bg-amber-50 text-amber-700 border border-amber-200">You</span>
                                 )}
@@ -1212,6 +1358,11 @@ export default function RatingsTab({ user }) {
                                   }`}
                                 >
                                   🎯 {row.targetSummary.weightedPct}% ({row.targetSummary.achievedCount}/{row.targetSummary.count})
+                                </span>
+                              )}
+                              {!isEditingReview && row.totalPct !== null && row.totalPct > 80 && (
+                                <span className="inline-flex items-center gap-0.5 mt-0.5 mr-1 text-[9px] font-semibold px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                  <Sparkles className="w-2.5 h-2.5" /> Top Performer
                                 </span>
                               )}
                               {!isEditingReview && row.lowStreak >= 3 && (
@@ -1408,6 +1559,49 @@ export default function RatingsTab({ user }) {
                 );
               })}
             </div>
+          </div>
+
+          {/* Stored Monthly Top Performers (>80%) History */}
+          <div className="bg-white rounded-xl border border-gray-200 p-5 shadow-sm space-y-3 lg:col-span-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <h3 className="text-sm font-semibold text-gray-900 flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-emerald-600" />
+                Top Performers History (&gt;80%)
+              </h3>
+              <span className="text-[11px] text-gray-500">
+                Automatically saved for every month when an employee scores above 80%
+              </span>
+            </div>
+
+            {topPerformersHistory.length === 0 ? (
+              <p className="text-xs text-gray-400 italic py-4 text-center">No monthly Top Performers recorded yet.</p>
+            ) : (
+              <div className="space-y-3">
+                {topPerformersHistory.map(group => (
+                  <div key={group.month} className="p-3 rounded-lg bg-gray-50 border border-gray-200/80 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-gray-800">{group.monthLabel}</span>
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        {group.performers.length} Top Performer{group.performers.length === 1 ? '' : 's'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {group.performers.map(p => (
+                        <div
+                          key={`${group.month}-${p.user_id}`}
+                          className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-gray-200 text-xs"
+                        >
+                          <span className="font-semibold text-gray-900">{p.name}</span>
+                          <span className="text-[10px] text-gray-400 uppercase">{formatRole(p.role)}</span>
+                          <span className="text-[11px] font-bold text-emerald-700">{p.total_pct}%</span>
+                          {p.is_employee_of_month && <Trophy className="w-3 h-3 text-amber-500" title="Employee of the Month" />}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1947,6 +2141,30 @@ export default function RatingsTab({ user }) {
               </div>
             </div>
           </div>
+        </div>
+      )}
+      {/* Fixed Upward Hover Popover (DoneIt light theme, never clipped) */}
+      {hoveredTip && (
+        <div
+          style={{
+            position: 'fixed',
+            left: `${hoveredTip.x}px`,
+            top: `${hoveredTip.y}px`,
+            transform: 'translate(-50%, -100%)'
+          }}
+          className="z-50 pointer-events-none max-w-[260px] bg-white border border-gray-200 rounded-lg shadow-lg px-3 py-2 text-left"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <span className="text-xs font-semibold text-gray-900 leading-snug">{hoveredTip.title}</span>
+            {hoveredTip.badge && (
+              <span className="text-[10px] font-semibold px-1.5 py-0.2 rounded bg-amber-50 text-amber-700 border border-amber-200/70 shrink-0">
+                {hoveredTip.badge}
+              </span>
+            )}
+          </div>
+          {hoveredTip.subtitle && (
+            <p className="text-[11px] text-gray-500 mt-1 leading-snug">{hoveredTip.subtitle}</p>
+          )}
         </div>
       )}
     </div>

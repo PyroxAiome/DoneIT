@@ -673,6 +673,8 @@ export const api = {
     }),
   getEmployeeOfTheMonth: (month = '') =>
     request(`/ratings/employee-of-the-month${month ? `?month=${encodeURIComponent(month)}` : ''}`),
+  getTopPerformers: (month = '') =>
+    request(`/ratings/top-performers${month ? `?month=${encodeURIComponent(month)}` : ''}`),
   toggleEmployeeOfTheMonth: (data) =>
     request('/ratings/eotm', {
       method: 'PUT',

@@ -180,6 +180,31 @@ export function createRatingsRouter({ db, auth, adminOnly, createNotification })
     }));
   };
 
+  // Persist total_pct & is_top_performer (>80%) directly on employee_monthly_ratings
+  const syncRatingTotalAndTopPerformer = async (ratingId, executor = db) => {
+    const { rows: critRows } = await executor.query(
+      'SELECT id, weightage, score_map FROM rating_criteria WHERE is_active = true'
+    );
+    const activeCriteria = critRows.map(c => ({
+      ...c,
+      weightage: Number(c.weightage) || 0,
+      score_map: normalizeScoreMap(c.score_map, c.weightage)
+    }));
+    const { rows: scoreRows } = await executor.query(
+      'SELECT criterion_id, score FROM employee_monthly_rating_scores WHERE rating_id = $1',
+      [ratingId]
+    );
+    const scoreMap = {};
+    for (const s of scoreRows) scoreMap[s.criterion_id] = Number(s.score);
+    const calc = computeWeightedResult(scoreMap, activeCriteria);
+    const isTop = calc.totalPct !== null && calc.totalPct > 80;
+    await executor.query(
+      'UPDATE employee_monthly_ratings SET total_pct = $1, is_top_performer = $2 WHERE id = $3',
+      [calc.totalPct, isTop, ratingId]
+    );
+    return { calc, isTopPerformer: isTop };
+  };
+
   const buildRatingsOverviewData = async (month, requestingUser, flags) => {
     const prevMonth = getPrevRatingMonth(month);
     const criteria = await fetchActiveCriteria();
@@ -380,6 +405,7 @@ export function createRatingsRouter({ db, auth, adminOnly, createNotification })
         reviewerNotes: revNotesByUser[emp.id] || [],
         totalNotesCount: (notesByUser[emp.id] || []).length,
         is_employee_of_month: !!curr?.is_employee_of_month,
+        is_top_performer: !!(curr && curr.calc.totalPct !== null && curr.calc.totalPct > 80),
         eotm_note: curr?.eotm_note || '',
         rated_by_name: curr?.rated_by_name || null,
         updated_at: curr?.updated_at || null,
@@ -410,6 +436,11 @@ export function createRatingsRouter({ db, auth, adminOnly, createNotification })
       .filter(r => r.is_employee_of_month)
       .map(r => ({ user_id: r.user_id, name: r.name, role: r.role, totalPct: r.totalPct, eotm_note: r.eotm_note }));
 
+    const topPerformers = rows
+      .filter(r => r.totalPct !== null && r.totalPct > 80)
+      .sort((a, b) => b.totalPct - a.totalPct)
+      .map(r => ({ user_id: r.user_id, name: r.name, role: r.role, totalPct: r.totalPct }));
+
     const below50TwoMonthsCount = rows.filter(r => r.lowStreak >= 3).length;
     const totalOpenConcerns = concernRows.filter(c => c.status === 'open').length;
 
@@ -434,6 +465,7 @@ export function createRatingsRouter({ db, auth, adminOnly, createNotification })
         teamAvgPct,
         teamBand: getPctBandLabel(teamAvgPct),
         eotmWinners,
+        topPerformers,
         below50TwoMonthsCount,
         totalOpenConcerns,
         criteriaAverages
@@ -476,6 +508,60 @@ export function createRatingsRouter({ db, auth, adminOnly, createNotification })
         monthLabel: formatRatingMonthLabel(targetMonth),
         winners
       });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // ── TOP PERFORMERS (>80% STORED MONTHLY HISTORY — Admin/HR/Reviewers) ──
+  router.get('/top-performers', auth, async (req, res) => {
+    try {
+      const flags = await getRatingRoleFlags(req.user);
+      if (!flags.canViewAll) {
+        return res.status(403).json({ error: 'Access denied.' });
+      }
+      const filterMonth = MONTH_RE.test(req.query.month || '') ? req.query.month : null;
+      const params = [];
+      let monthSql = '';
+      if (filterMonth) {
+        params.push(filterMonth);
+        monthSql = ` AND r.rating_month = $1`;
+      }
+      const { rows } = await db.query(
+        `SELECT r.rating_month, r.user_id, u.name, u.role, u.department,
+                r.total_pct, r.is_employee_of_month
+         FROM employee_monthly_ratings r
+         JOIN users u ON u.id = r.user_id
+         WHERE r.is_official = TRUE
+           AND r.is_top_performer = TRUE
+           AND u.role != 'admin'
+           AND COALESCE(u.included_in_ratings, true) = TRUE${monthSql}
+         ORDER BY r.rating_month DESC, r.total_pct DESC, u.name ASC`,
+        params
+      );
+
+      const byMonth = {};
+      for (const row of rows) {
+        if (!byMonth[row.rating_month]) byMonth[row.rating_month] = [];
+        byMonth[row.rating_month].push({
+          user_id: row.user_id,
+          name: row.name,
+          role: row.role,
+          department: row.department || 'General',
+          total_pct: row.total_pct !== null ? Number(row.total_pct) : null,
+          is_employee_of_month: !!row.is_employee_of_month
+        });
+      }
+
+      const history = Object.keys(byMonth)
+        .sort((a, b) => b.localeCompare(a))
+        .map(m => ({
+          month: m,
+          monthLabel: formatRatingMonthLabel(m),
+          performers: byMonth[m]
+        }));
+
+      res.json({ history });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
@@ -695,6 +781,7 @@ export function createRatingsRouter({ db, auth, adminOnly, createNotification })
           improvement_note: monthNotes[0]?.note || r.improvement_note || '',
           notes: monthNotes,
           is_employee_of_month: !!r.is_employee_of_month,
+          is_top_performer: calc.totalPct !== null && calc.totalPct > 80,
           eotm_note: r.eotm_note || '',
           rated_by_name: r.rated_by_name || 'Admin',
           updated_at: r.updated_at
@@ -846,11 +933,15 @@ export function createRatingsRouter({ db, auth, adminOnly, createNotification })
         'SELECT criterion_id, score FROM employee_monthly_rating_scores WHERE rating_id = $1',
         [ratingRow.id]
       );
-      await client.query('COMMIT');
-
       const scoreMap = {};
       for (const s of savedScores) scoreMap[s.criterion_id] = Number(s.score);
       const calc = computeWeightedResult(scoreMap, activeCriteria);
+      const isTopPerformer = calc.totalPct !== null && calc.totalPct > 80;
+      await client.query(
+        'UPDATE employee_monthly_ratings SET total_pct = $1, is_top_performer = $2 WHERE id = $3',
+        [calc.totalPct, isTopPerformer, ratingRow.id]
+      );
+      await client.query('COMMIT');
 
       if (isOfficial && notify) {
         const noteTrim = ratingRow.improvement_note ? String(ratingRow.improvement_note).trim() : '';
@@ -868,6 +959,7 @@ export function createRatingsRouter({ db, auth, adminOnly, createNotification })
         rating_month,
         scores: scoreMap,
         ...calc,
+        is_top_performer: isTopPerformer,
         band: getPctBandLabel(calc.totalPct),
         improvement_note: ratingRow.improvement_note,
         updated_at: ratingRow.updated_at
@@ -1124,6 +1216,7 @@ export function createRatingsRouter({ db, auth, adminOnly, createNotification })
            DO UPDATE SET score = EXCLUDED.score`,
           [ratingId, concern.criterion_id, concern.suggested_score]
         );
+        await syncRatingTotalAndTopPerformer(ratingId, client);
       }
 
       const newStatus = action === 'accept' ? 'accepted' : 'dismissed';
@@ -1380,8 +1473,12 @@ export function createRatingsRouter({ db, auth, adminOnly, createNotification })
       data.rows.forEach((r, idx) => {
         const rowNum = dataStartRow + idx;
         const roleLabel = formatRoleLabel(r.role);
-        const statusText = r.is_employee_of_month
+        const statusText = r.is_employee_of_month && r.is_top_performer
+          ? 'EOTM • Top Performer'
+          : r.is_employee_of_month
           ? 'Employee of the Month'
+          : r.is_top_performer
+          ? 'Top Performer'
           : r.lowStreak >= 3
           ? `Warning (${r.lowStreak}m <50%)`
           : r.totalPct === null
@@ -1921,6 +2018,20 @@ export function createRatingsRouter({ db, auth, adminOnly, createNotification })
       res.status(500).json({ error: err.message });
     }
   });
+
+  // Safe one-time / startup sync so existing rows also carry stored total_pct & is_top_performer (>80%)
+  setTimeout(async () => {
+    try {
+      const { rows } = await db.query(
+        'SELECT id FROM employee_monthly_ratings WHERE is_official = TRUE AND total_pct IS NULL'
+      );
+      for (const r of rows) {
+        await syncRatingTotalAndTopPerformer(r.id);
+      }
+    } catch (err) {
+      console.log('Top Performer sync note:', err.message);
+    }
+  }, 1500);
 
   return router;
 }

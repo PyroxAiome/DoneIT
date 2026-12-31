@@ -42,7 +42,7 @@
 .eotm-marquee-track {
   display: flex;
   width: max-content;
-  animation: eotm-marquee 26s linear infinite;
+  animation: eotm-marquee 50s linear infinite;
 }
 
 .eotm-marquee-wrap:hover .eotm-marquee-track {
