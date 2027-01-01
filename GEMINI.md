@@ -91,6 +91,15 @@ These rules exist because on Sept 12, 2026, wrong column names were given 4 time
 - Present commands in clear, numbered steps so the user can review each one individually.
 - After any error, STOP and re-verify from the source files before attempting a fix.
 
+### 14. Seed Only Into Empty Tables
+- Startup code may only insert default configuration rows when the table is completely empty (`rows.length === 0`).
+- Never match user-editable names on restart to decide whether to re-insert defaults.
+- Never auto-seed hardcoded demo records into the database.
+
+### 15. Standardize Date Logic on IST (`Asia/Kolkata`)
+- Never assume server timezone matches user timezone (AWS PostgreSQL runs in `Etc/UTC`, local runs in `Asia/Kolkata`).
+- Always convert timestamps consistently to `Asia/Kolkata` (IST) in all date filters and comparisons.
+
 ## Database Configuration
 - **Engine**: PostgreSQL 17
 - **Connection**: `DATABASE_URL` from `.env` file

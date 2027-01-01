@@ -182,6 +182,65 @@ export default function RatingsTab({ user }) {
   const [savingMap, setSavingMap] = useState({});
   const [savedMap, setSavedMap] = useState({});
   const saveSeqRef = useRef({});
+  const pendingNotifFocusRef = useRef(null);
+  const focusOverrideScopeRef = useRef(false);
+  const [notifFocusSeq, setNotifFocusSeq] = useState(0);
+
+  const applyRatingFocus = useCallback((focus) => {
+    if (!focus) return;
+    if (focus.scope === 'me') {
+      focusOverrideScopeRef.current = true;
+      setScope('me');
+      if (focus.month && /^\d{4}-\d{2}$/.test(focus.month)) {
+        setSelectedMyMonth(focus.month);
+      }
+      return;
+    }
+    if (focus.scope === 'team') {
+      focusOverrideScopeRef.current = true;
+      setScope('team');
+      if (focus.month && /^\d{4}-\d{2}$/.test(focus.month)) {
+        setMonth(focus.month);
+      }
+      if (focus.employeeName) {
+        pendingNotifFocusRef.current = focus;
+        setNotifFocusSeq(s => s + 1);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem('doneit_rating_focus');
+      if (raw) {
+        sessionStorage.removeItem('doneit_rating_focus');
+        applyRatingFocus(JSON.parse(raw));
+      }
+    } catch {}
+    const onFocusEvent = (e) => {
+      try { sessionStorage.removeItem('doneit_rating_focus'); } catch {}
+      applyRatingFocus(e.detail);
+    };
+    window.addEventListener('focus-rating-notification', onFocusEvent);
+    return () => window.removeEventListener('focus-rating-notification', onFocusEvent);
+  }, [applyRatingFocus]);
+
+  useEffect(() => {
+    const pending = pendingNotifFocusRef.current;
+    if (!pending || !overview?.rows?.length) return;
+    if (pending.month && overview.month !== pending.month) return;
+    const targetName = pending.employeeName?.toLowerCase().trim();
+    const row = overview.rows.find(r => (r.name || '').toLowerCase().trim() === targetName)
+      || overview.rows.find(r => (r.name || '').toLowerCase().includes(targetName));
+    if (row) {
+      pendingNotifFocusRef.current = null;
+      setActiveRowUserId(row.user_id);
+      setModalTab(pending.modalTab || 'concerns');
+      setModalNoteDraft('');
+      setModalStatus(null);
+      setConcernForm({ criterion_id: '', suggested_score: '', reason: '' });
+    }
+  }, [overview, notifFocusSeq]);
 
   // Row Detail Modal (Improvement Note + Separate Reviews + Concerns)
   const [activeRowUserId, setActiveRowUserId] = useState(null);
@@ -237,7 +296,7 @@ export default function RatingsTab({ user }) {
       if (res?.history?.length > 0) {
         setSelectedMyMonth(prev => prev || res.history[0].rating_month);
       }
-      if (res?.permissions?.canViewAll && !isAdmin && !isHR) {
+      if (res?.permissions?.canViewAll && !isAdmin && !isHR && !focusOverrideScopeRef.current) {
         setScope(prev => (prev === 'me' ? 'team' : prev));
       }
       return res;
@@ -1343,6 +1402,9 @@ export default function RatingsTab({ user }) {
                                 </span>
                                 {isSelf && (
                                   <span className="text-[9px] font-semibold px-1 py-0.2 rounded bg-amber-50 text-amber-700 border border-amber-200">You</span>
+                                )}
+                                {row.is_active === false && (
+                                  <span className="text-[9px] font-semibold px-1 py-0.2 rounded bg-gray-100 text-gray-500 border border-gray-200">Left</span>
                                 )}
                               </div>
                               <div className="text-[10px] text-gray-400 uppercase truncate">{formatRole(row.role)}</div>

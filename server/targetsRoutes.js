@@ -88,7 +88,7 @@ export function createTargetsRouter({ db, auth, adminOnly, createNotification })
     try {
       const { rows } = await db.query(
         `SELECT id, name, email, role, department, COALESCE(can_manage_targets, false) AS can_manage_targets
-         FROM users WHERE role != 'admin' ORDER BY name ASC`
+         FROM users WHERE role != 'admin' AND COALESCE(is_active, true) = TRUE ORDER BY name ASC`
       );
       res.json(rows);
     } catch (err) {
@@ -165,10 +165,19 @@ export function createTargetsRouter({ db, auth, adminOnly, createNotification })
       const prevMonth = getPrevMonth(month);
 
       const { rows: employees } = await db.query(
-        `SELECT id, name, email, role, department
+        `SELECT id, name, email, role, department, COALESCE(is_active, true) AS is_active
          FROM users
-         WHERE role != 'admin' AND COALESCE(included_in_ratings, true) = TRUE
-         ORDER BY name ASC`
+         WHERE role != 'admin'
+           AND COALESCE(included_in_ratings, true) = TRUE
+           AND (
+             COALESCE(is_active, true) = TRUE
+             OR EXISTS (
+               SELECT 1 FROM employee_monthly_targets t
+               WHERE t.user_id = users.id AND t.target_month = $1
+             )
+           )
+         ORDER BY COALESCE(is_active, true) DESC, name ASC`,
+        [month]
       );
 
       const { rows: targetRows } = await db.query(

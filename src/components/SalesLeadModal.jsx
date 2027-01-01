@@ -366,7 +366,10 @@ export default function SalesLeadModal({
     }
   };
 
-  const salesTeamMembers = employees.filter(e => e.role === 'sales_manager' || e.role === 'sales_executive' || (e.can_access_sales && e.role !== 'admin'));
+  const salesTeamMembers = employees.filter(e =>
+    (e.is_active !== false || (editingLead && Number(editingLead.assignee_id) === Number(e.id))) &&
+    (e.role === 'sales_manager' || e.role === 'sales_executive' || (e.can_access_sales && e.role !== 'admin'))
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/40 backdrop-blur-sm" onClick={onClose}>

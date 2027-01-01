@@ -56,6 +56,8 @@ export default function TaskModal({ isOpen, onClose, onSaved, task, employees, o
 
   sourceEmployees.forEach(emp => {
     if (seenIds.has(emp.id)) return;
+    const isCurrentAssignee = task && Number(task.assignee_id) === emp.id;
+    if (emp.is_active === false && !isCurrentAssignee) return;
 
     if (isManagerOrAdmin) {
       if (currentUser?.role === 'sales_manager') {
@@ -89,8 +91,11 @@ export default function TaskModal({ isOpen, onClose, onSaved, task, employees, o
 
   assigneeList.sort((a, b) => a.name.localeCompare(b.name));
 
-  // Verifier candidates: anyone in the company (Admin, Manager, Engineer, Employee)
-  const verifierCandidates = (allUsersList.length > 0 ? allUsersList : assigneeList).slice().sort((a, b) => a.name.localeCompare(b.name));
+  // Verifier candidates: active users in the company (plus current verifier if editing an older task)
+  const verifierCandidates = (allUsersList.length > 0 ? allUsersList : assigneeList)
+    .filter(u => u.is_active !== false || (task && Number(task.verifier_id) === Number(u.id)))
+    .slice()
+    .sort((a, b) => a.name.localeCompare(b.name));
 
   const [projectsList, setProjectsList] = useState([]);
 

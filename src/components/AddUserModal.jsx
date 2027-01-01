@@ -319,7 +319,7 @@ export default function AddUserModal({ isOpen, onClose, onCreated, onUpdated, ed
               >
                 <option value="">-- No Mentor Assigned --</option>
                 {employees
-                  .filter(e => e.role !== 'intern' && (!editingUser || e.id !== editingUser.id))
+                  .filter(e => e.role !== 'intern' && e.is_active !== false && (!editingUser || e.id !== editingUser.id))
                   .map(emp => (
                     <option key={emp.id} value={emp.id}>
                       {emp.name} ({emp.role ? emp.role.replace('_', ' ') : 'Employee'}{emp.department ? ` - ${emp.department}` : ''})

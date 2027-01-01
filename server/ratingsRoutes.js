@@ -212,10 +212,21 @@ export function createRatingsRouter({ db, auth, adminOnly, createNotification })
     const totalWeightage = criteria.reduce((sum, c) => sum + c.weightage, 0);
 
     const { rows: employees } = await db.query(
-      `SELECT id, name, email, role, department, COALESCE(can_manage_ratings, false) AS can_manage_ratings
+      `SELECT id, name, email, role, department,
+              COALESCE(can_manage_ratings, false) AS can_manage_ratings,
+              COALESCE(is_active, true) AS is_active
        FROM users
-       WHERE role != 'admin' AND COALESCE(included_in_ratings, true) = TRUE
-       ORDER BY name ASC`
+       WHERE role != 'admin'
+         AND COALESCE(included_in_ratings, true) = TRUE
+         AND (
+           COALESCE(is_active, true) = TRUE
+           OR EXISTS (
+             SELECT 1 FROM employee_monthly_ratings r
+             WHERE r.user_id = users.id AND r.rating_month = $1 AND r.is_official = TRUE
+           )
+         )
+       ORDER BY COALESCE(is_active, true) DESC, name ASC`,
+      [month]
     );
 
     // Fetch ALL official ratings up to target month (for streak calculation + current/prev comparison)
@@ -484,6 +495,7 @@ export function createRatingsRouter({ db, auth, adminOnly, createNotification })
            JOIN users u ON u.id = r.user_id
            WHERE r.is_official = TRUE AND r.is_employee_of_month = TRUE
              AND u.role != 'admin' AND COALESCE(u.included_in_ratings, true) = TRUE
+             AND COALESCE(u.is_active, true) = TRUE
            ORDER BY r.rating_month DESC LIMIT 1`
         );
         targetMonth = latestRows[0]?.rating_month || null;
@@ -499,6 +511,7 @@ export function createRatingsRouter({ db, auth, adminOnly, createNotification })
          JOIN users u ON u.id = r.user_id
          WHERE r.is_official = TRUE AND r.is_employee_of_month = TRUE AND r.rating_month = $1
            AND u.role != 'admin' AND COALESCE(u.included_in_ratings, true) = TRUE
+           AND COALESCE(u.is_active, true) = TRUE
          ORDER BY u.name ASC`,
         [targetMonth]
       );
@@ -657,7 +670,7 @@ export function createRatingsRouter({ db, auth, adminOnly, createNotification })
     try {
       const { rows } = await db.query(
         `SELECT id, name, email, role, department, COALESCE(can_manage_ratings, false) AS can_manage_ratings
-         FROM users WHERE role != 'admin' ORDER BY name ASC`
+         FROM users WHERE role != 'admin' AND COALESCE(is_active, true) = TRUE ORDER BY name ASC`
       );
       res.json(rows);
     } catch (err) {
@@ -690,7 +703,7 @@ export function createRatingsRouter({ db, auth, adminOnly, createNotification })
                 COALESCE(included_in_ratings, true) AS included_in_ratings,
                 (SELECT COUNT(*)::int FROM employee_monthly_ratings r WHERE r.user_id = users.id AND r.is_official = TRUE) AS ratings_count
          FROM users
-         WHERE role != 'admin'
+         WHERE role != 'admin' AND COALESCE(is_active, true) = TRUE
          ORDER BY COALESCE(included_in_ratings, true) DESC, name ASC`
       );
       res.json(rows);

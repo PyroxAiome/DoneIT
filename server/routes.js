@@ -65,6 +65,19 @@ router.get('/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
+// O(1) in-memory cache of users marked as Left (is_active = FALSE)
+const inactiveUserIds = new Set();
+const loadInactiveUsers = async () => {
+  try {
+    const { rows } = await db.query('SELECT id FROM users WHERE COALESCE(is_active, TRUE) = FALSE');
+    inactiveUserIds.clear();
+    for (const r of rows) inactiveUserIds.add(Number(r.id));
+  } catch (err) {
+    console.log('loadInactiveUsers note:', err.message);
+  }
+};
+setTimeout(loadInactiveUsers, 800);
+
 const auth = (req, res, next) => {
   const header = req.headers.authorization;
   if (!header || !header.startsWith('Bearer ')) {
@@ -72,6 +85,9 @@ const auth = (req, res, next) => {
   }
   try {
     const decoded = jwt.verify(header.split(' ')[1], JWT_SECRET);
+    if (inactiveUserIds.has(Number(decoded.id))) {
+      return res.status(403).json({ error: 'This account has been marked as Left / inactive. Contact Admin.' });
+    }
     req.user = decoded;
     next();
   } catch {
@@ -88,8 +104,9 @@ const adminOnly = (req, res, next) => {
 
 let sseClients = [];
 
-const createNotification = async (recipientId, updaterId, message, taskId = null, leadId = null) => {
+const createNotification = async (recipientId, updaterId, message, taskId = null, leadId = null, projectId = null) => {
   if (!recipientId || Number(recipientId) === Number(updaterId)) return;
+  if (inactiveUserIds.has(Number(recipientId))) return;
   try {
     // Deduplication check: prevent identical notification within 2 minutes or unread duplicate
     const { rows: existing } = await db.query(`
@@ -97,9 +114,10 @@ const createNotification = async (recipientId, updaterId, message, taskId = null
       WHERE user_id = $1 AND message = $2 
         AND COALESCE(task_id, 0) = COALESCE($3, 0)
         AND COALESCE(lead_id, 0) = COALESCE($4, 0)
+        AND COALESCE(project_id, 0) = COALESCE($5, 0)
         AND (created_at > NOW() - INTERVAL '2 minutes' OR is_read = 0)
       LIMIT 1
-    `, [recipientId, message, taskId, leadId]);
+    `, [recipientId, message, taskId, leadId, projectId]);
 
     if (existing && existing.length > 0) {
       console.log(`[Notification Deduplication] Skipping duplicate notification for user ${recipientId}: "${message}"`);
@@ -107,16 +125,17 @@ const createNotification = async (recipientId, updaterId, message, taskId = null
     }
 
     const result = await db.query(
-      "INSERT INTO notifications (user_id, message, task_id, lead_id) VALUES ($1, $2, $3, $4) RETURNING *",
-      [recipientId, message, taskId || null, leadId || null]
+      "INSERT INTO notifications (user_id, message, task_id, lead_id, project_id) VALUES ($1, $2, $3, $4, $5) RETURNING *",
+      [recipientId, message, taskId || null, leadId || null, projectId || null]
     );
     const notificationId = result.rows[0].id;
 
     const { rows } = await db.query(`
-      SELECT n.*, t.title as task_title, l.title as lead_title
+      SELECT n.*, t.title as task_title, l.title as lead_title, p.name as project_name
       FROM notifications n
       LEFT JOIN tasks t ON n.task_id = t.id
       LEFT JOIN sales_leads l ON n.lead_id = l.id
+      LEFT JOIN projects p ON n.project_id = p.id
       WHERE n.id = $1
     `, [notificationId]);
     const notification = rows[0];
@@ -217,6 +236,10 @@ router.post('/auth/login', async (req, res) => {
     if (!user || !bcrypt.compareSync(password, user.password_hash)) {
       return res.status(401).json({ error: 'Invalid credentials' });
     }
+    if (user.is_active === false) {
+      inactiveUserIds.add(Number(user.id));
+      return res.status(403).json({ error: 'This account has been marked as Left / inactive. Contact Admin.' });
+    }
     const token = jwt.sign(
       { id: user.id, email: user.email, role: user.role, name: user.name },
       JWT_SECRET,
@@ -252,6 +275,9 @@ router.get('/auth/me', auth, async (req, res) => {
         COALESCE(included_in_ratings, true) as included_in_ratings,
         COALESCE(can_view_tech_profiles, role NOT IN ('sales_manager', 'sales_executive')) as can_view_tech_profiles,
         COALESCE(can_view_sales_profiles, role IN ('admin', 'sales_manager', 'sales_executive')) as can_view_sales_profiles,
+        COALESCE(is_active, true) as is_active,
+        left_at,
+        COALESCE(left_reason, '') as left_reason,
         created_at
       FROM users WHERE id = $1
     `, [req.user.id]);
@@ -387,8 +413,12 @@ const ALLOWED_ROLES = [
 
 router.get('/employees', auth, async (req, res) => {
   try {
+    const activeOnly = req.query.active_only === 'true';
     const { rows: users } = await db.query(`
       SELECT u.id, u.name, u.email, u.role, u.department, u.avatar_url, u.mentor_id, m.name as mentor_name,
+        COALESCE(u.is_active, true) as is_active,
+        u.left_at,
+        COALESCE(u.left_reason, '') as left_reason,
         COALESCE(u.can_access_nirantar, false) as can_access_nirantar,
         COALESCE(u.can_access_saksham, false) as can_access_saksham,
         COALESCE(u.can_access_upakaram, false) as can_access_upakaram,
@@ -443,7 +473,8 @@ router.get('/employees', auth, async (req, res) => {
         ) as completed_saksham_count
       FROM users u
       LEFT JOIN users m ON u.mentor_id = m.id
-      ORDER BY u.name
+      ${activeOnly ? 'WHERE COALESCE(u.is_active, true) = TRUE' : ''}
+      ORDER BY COALESCE(u.is_active, true) DESC, u.name
     `);
 
     const formattedUsers = users.map(u => {
@@ -571,6 +602,76 @@ router.put('/users/:id', auth, adminOnly, async (req, res) => {
     `, [id]);
     if (!updatedRows[0]) return res.status(404).json({ error: 'User not found' });
     res.json(updatedRows[0]);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ── Mark User as Left / Reactivate (Admin only, zero data loss!) ──────
+router.put('/users/:id/status', auth, adminOnly, async (req, res) => {
+  try {
+    const targetId = Number(req.params.id);
+    const { is_active, left_reason = '', left_at = null } = req.body;
+    if (typeof is_active !== 'boolean') {
+      return res.status(400).json({ error: 'is_active (boolean) is required' });
+    }
+    if (!targetId) return res.status(400).json({ error: 'Invalid user ID' });
+
+    const { rows: targetRows } = await db.query(
+      'SELECT id, name, role, COALESCE(is_super_admin, false) AS is_super_admin, COALESCE(is_active, true) AS is_active FROM users WHERE id = $1',
+      [targetId]
+    );
+    if (targetRows.length === 0) return res.status(404).json({ error: 'User not found' });
+    const target = targetRows[0];
+
+    if (!is_active) {
+      if (targetId === Number(req.user.id)) {
+        return res.status(400).json({ error: 'You cannot mark your own account as Left.' });
+      }
+      if (target.is_super_admin) {
+        return res.status(400).json({ error: 'The Super Admin account cannot be marked as Left.' });
+      }
+      if (target.role === 'admin') {
+        const { rows: admCount } = await db.query(
+          "SELECT COUNT(*)::int AS cnt FROM users WHERE role = 'admin' AND COALESCE(is_active, true) = TRUE"
+        );
+        if ((admCount[0]?.cnt || 0) <= 1) {
+          return res.status(400).json({ error: 'Cannot mark the last active Admin as Left.' });
+        }
+      }
+    }
+
+    const validLeftAt = !is_active && left_at && /^\d{4}-\d{2}-\d{2}/.test(String(left_at))
+      ? String(left_at)
+      : null;
+
+    const { rows: updatedRows } = await db.query(
+      is_active
+        ? `UPDATE users
+           SET is_active = TRUE, left_at = NULL, left_reason = ''
+           WHERE id = $1
+           RETURNING id, name, email, role, department, is_active, left_at, left_reason`
+        : `UPDATE users
+           SET is_active = FALSE,
+               left_at = COALESCE($2::timestamp, CURRENT_TIMESTAMP),
+               left_reason = $3
+           WHERE id = $1
+           RETURNING id, name, email, role, department, is_active, left_at, left_reason`,
+      is_active ? [targetId] : [targetId, validLeftAt, String(left_reason || '').trim()]
+    );
+
+    if (!is_active) {
+      inactiveUserIds.add(targetId);
+      const openClients = sseClients.filter(c => Number(c.userId) === targetId);
+      sseClients = sseClients.filter(c => Number(c.userId) !== targetId);
+      for (const c of openClients) {
+        try { c.res.end(); } catch {}
+      }
+    } else {
+      inactiveUserIds.delete(targetId);
+    }
+
+    res.json({ success: true, user: updatedRows[0] });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1044,6 +1145,10 @@ router.post('/tasks', auth, async (req, res) => {
       assignees = assignee_ids;
     } else {
       assignees = [assignee_id || req.user.id];
+    }
+
+    if (assignees.some(aid => inactiveUserIds.has(Number(aid)))) {
+      return res.status(400).json({ error: 'Cannot assign a new task to an employee who has left the company.' });
     }
 
     const createdTasks = [];
@@ -2447,6 +2552,9 @@ router.get('/notifications/sse', (req, res) => {
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
     userId = decoded.id;
+    if (inactiveUserIds.has(Number(userId))) {
+      return res.status(403).end();
+    }
   } catch {
     return res.status(401).end();
   }
@@ -3735,7 +3843,10 @@ router.put('/projects/:id/documents/:docId/submit', auth, async (req, res) => {
         await createNotification(
           mgr.id,
           req.user.id,
-          `${req.user.name} submitted document "${doc.title}" for Level 1 Manager Verification.`
+          `${req.user.name} submitted document "${doc.title}" for Level 1 Manager Verification.`,
+          null,
+          null,
+          Number(id)
         );
       }
     } catch (notifErr) {
@@ -3787,14 +3898,20 @@ router.put('/projects/:id/documents/:docId/verify', auth, adminOrManager, async 
           await createNotification(
             adm.id,
             req.user.id,
-            `Manager ${req.user.name} verified "${currentDoc.title}". Pending your Level 2 final approval.`
+            `Manager ${req.user.name} verified "${currentDoc.title}". Pending your Level 2 final approval.`,
+            null,
+            null,
+            Number(id)
           );
         }
         if (currentDoc.uploaded_by && currentDoc.uploaded_by !== req.user.id) {
           await createNotification(
             currentDoc.uploaded_by,
             req.user.id,
-            `Your document "${currentDoc.title}" passed Level 1 Manager Verification and is now pending final Admin approval.`
+            `Your document "${currentDoc.title}" passed Level 1 Manager Verification and is now pending final Admin approval.`,
+            null,
+            null,
+            Number(id)
           );
         }
       } catch (notifErr) {
@@ -3820,7 +3937,10 @@ router.put('/projects/:id/documents/:docId/verify', auth, adminOrManager, async 
           await createNotification(
             currentDoc.uploaded_by,
             req.user.id,
-            `Congratulations! Your document "${currentDoc.title}" received final Admin approval and is now verified in the vault.`
+            `Congratulations! Your document "${currentDoc.title}" received final Admin approval and is now verified in the vault.`,
+            null,
+            null,
+            Number(id)
           );
         } catch (notifErr) {
           console.error('Notification error on admin_approve:', notifErr);
@@ -3853,7 +3973,10 @@ router.put('/projects/:id/documents/:docId/verify', auth, adminOrManager, async 
           await createNotification(
             currentDoc.uploaded_by,
             req.user.id,
-            `Your document "${currentDoc.title}" was rejected: "${reason}". Please modify and resubmit.`
+            `Your document "${currentDoc.title}" was rejected: "${reason}". Please modify and resubmit.`,
+            null,
+            null,
+            Number(id)
           );
         } catch (notifErr) {
           console.error('Notification error on reject:', notifErr);
@@ -4562,10 +4685,232 @@ router.get('/sales/leads/quota', auth, salesAccessOnly, async (req, res) => {
   }
 });
 
+// Helper: build IST date-range condition for any timestamp column
+const buildSalesIstDateCondition = (tsCol, dateFilter, startDate, endDate, params, addParam) => {
+  const istDate = `((${tsCol} AT TIME ZONE CURRENT_SETTING('TimeZone')) AT TIME ZONE 'Asia/Kolkata')::date`;
+  const istToday = `(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::date`;
+  const df = (dateFilter || '').toLowerCase();
+  if (df === 'today') return `${istDate} = ${istToday}`;
+  if (df === 'yesterday') return `${istDate} = (${istToday} - INTERVAL '1 day')::date`;
+  if (df === 'week') return `${istDate} >= (${istToday} - INTERVAL '6 days')::date AND ${istDate} <= ${istToday}`;
+  if (df === 'month') return `${istDate} >= DATE_TRUNC('month', ${istToday})::date AND ${istDate} <= ${istToday}`;
+  if (df === 'custom') {
+    const parts = [];
+    if (startDate && /^\d{4}-\d{2}-\d{2}$/.test(startDate)) {
+      parts.push(`${istDate} >= ${addParam(startDate)}::date`);
+    }
+    if (endDate && /^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+      parts.push(`${istDate} <= ${addParam(endDate)}::date`);
+    }
+    return parts.length > 0 ? parts.join(' AND ') : null;
+  }
+  return null;
+};
+
+// ── Sales Updates / Activity Feed Endpoint (Read-only, IST-accurate) ──
+router.get('/sales/updates', auth, salesAccessOnly, async (req, res) => {
+  try {
+    const {
+      category, date_filter, start_date, end_date,
+      updated_by, search, limit
+    } = req.query;
+
+    const params = [];
+    const addParam = (val) => {
+      params.push(val);
+      return `$${params.length}`;
+    };
+
+    const leadConditions = ['1=1'];
+    if (req.user.role === 'sales_executive') {
+      const uidP = addParam(req.user.id);
+      leadConditions.push(`(l.assignee_id = ${uidP} OR l.creator_id = ${uidP})`);
+    }
+    if (category) {
+      if (category === 'order_lakshya' || category === 'lakshya') {
+        leadConditions.push(`(l.category = 'lakshya' OR l.category = 'order_lakshya')`);
+      } else {
+        leadConditions.push(`l.category = ${addParam(category)}`);
+      }
+    }
+    if (search && search.trim()) {
+      const sP = addParam(`%${search.toLowerCase().trim()}%`);
+      leadConditions.push(`(LOWER(l.title) LIKE ${sP} OR LOWER(COALESCE(l.city, '')) LIKE ${sP} OR LOWER(COALESCE(l.consultant_name, '')) LIKE ${sP})`);
+    }
+
+    const outerConditions = ['1=1'];
+    const dateCond = buildSalesIstDateCondition('ev.event_at', date_filter, start_date, end_date, params, addParam);
+    if (dateCond) outerConditions.push(dateCond);
+
+    if (updated_by) {
+      const ubId = parseInt(updated_by, 10);
+      if (Number.isFinite(ubId)) {
+        outerConditions.push(`ev.actor_id = ${addParam(ubId)}`);
+      }
+    }
+
+    const maxLimit = Math.min(500, Math.max(10, parseInt(limit, 10) || 150));
+    const limitP = addParam(maxLimit);
+
+    const sql = `
+      WITH filtered_leads AS (
+        SELECT l.id, l.title, l.category, l.current_stage, l.assignee_id, l.creator_id, l.created_at
+        FROM sales_leads l
+        WHERE ${leadConditions.join(' AND ')}
+      ),
+      events AS (
+        SELECT
+          'stage-' || sh.id AS event_id,
+          'stage_change' AS event_type,
+          sh.id AS target_id,
+          fl.id AS lead_id,
+          fl.title AS lead_title,
+          fl.category,
+          fl.current_stage,
+          sh.changed_by AS actor_id,
+          sh.from_stage,
+          sh.to_stage,
+          COALESCE(sh.notes, '') AS detail,
+          sh.created_at AS event_at
+        FROM sales_stage_history sh
+        JOIN filtered_leads fl ON fl.id = sh.lead_id
+        WHERE NOT (sh.from_stage IS NULL AND LOWER(TRIM(COALESCE(sh.notes, ''))) = 'lead created')
+
+        UNION ALL
+
+        SELECT
+          'log-' || dl.id AS event_id,
+          'daily_log' AS event_type,
+          dl.id AS target_id,
+          fl.id AS lead_id,
+          fl.title AS lead_title,
+          fl.category,
+          fl.current_stage,
+          dl.user_id AS actor_id,
+          NULL::text AS from_stage,
+          NULL::text AS to_stage,
+          COALESCE(dl.content, '') AS detail,
+          COALESCE(dl.updated_at, dl.created_at) AS event_at
+        FROM sales_daily_logs dl
+        JOIN filtered_leads fl ON fl.id = dl.lead_id
+
+        UNION ALL
+
+        SELECT
+          'logc-' || dlc.id AS event_id,
+          'log_comment' AS event_type,
+          dl.id AS target_id,
+          fl.id AS lead_id,
+          fl.title AS lead_title,
+          fl.category,
+          fl.current_stage,
+          dlc.user_id AS actor_id,
+          NULL::text AS from_stage,
+          NULL::text AS to_stage,
+          COALESCE(dlc.comment_text, '') AS detail,
+          dlc.created_at AS event_at
+        FROM sales_daily_log_comments dlc
+        JOIN sales_daily_logs dl ON dl.id = dlc.log_id
+        JOIN filtered_leads fl ON fl.id = dl.lead_id
+
+        UNION ALL
+
+        SELECT
+          'act-' || a.id AS event_id,
+          'activity' AS event_type,
+          a.id AS target_id,
+          fl.id AS lead_id,
+          fl.title AS lead_title,
+          fl.category,
+          fl.current_stage,
+          a.logged_by AS actor_id,
+          a.activity_type AS from_stage,
+          a.stage_at_time AS to_stage,
+          TRIM(CASE WHEN COALESCE(a.title, '') != '' THEN a.title || ' — ' ELSE '' END || COALESCE(a.description, '')) AS detail,
+          a.created_at AS event_at
+        FROM sales_lead_activities a
+        JOIN filtered_leads fl ON fl.id = a.lead_id
+
+        UNION ALL
+
+        SELECT
+          'prob-' || pr.id AS event_id,
+          'problem' AS event_type,
+          pr.id AS target_id,
+          fl.id AS lead_id,
+          fl.title AS lead_title,
+          fl.category,
+          fl.current_stage,
+          pr.user_id AS actor_id,
+          pr.issue_type AS from_stage,
+          pr.status AS to_stage,
+          TRIM(CASE WHEN COALESCE(pr.title, '') != '' THEN pr.title || ' — ' ELSE '' END || COALESCE(pr.description, '')) AS detail,
+          COALESCE(pr.updated_at, pr.created_at) AS event_at
+        FROM sales_lead_problems pr
+        JOIN filtered_leads fl ON fl.id = pr.lead_id
+
+        UNION ALL
+
+        SELECT
+          'probr-' || prr.id AS event_id,
+          'problem_reply' AS event_type,
+          pr.id AS target_id,
+          fl.id AS lead_id,
+          fl.title AS lead_title,
+          fl.category,
+          fl.current_stage,
+          prr.user_id AS actor_id,
+          NULL::text AS from_stage,
+          NULL::text AS to_stage,
+          COALESCE(prr.reply_text, '') AS detail,
+          prr.created_at AS event_at
+        FROM sales_lead_problem_replies prr
+        JOIN sales_lead_problems pr ON pr.id = prr.problem_id
+        JOIN filtered_leads fl ON fl.id = pr.lead_id
+
+        UNION ALL
+
+        SELECT
+          'lead-' || fl.id AS event_id,
+          'lead_created' AS event_type,
+          fl.id AS target_id,
+          fl.id AS lead_id,
+          fl.title AS lead_title,
+          fl.category,
+          fl.current_stage,
+          fl.creator_id AS actor_id,
+          NULL::text AS from_stage,
+          fl.current_stage AS to_stage,
+          'Lead created' AS detail,
+          fl.created_at AS event_at
+        FROM filtered_leads fl
+      )
+      SELECT
+        ev.event_id, ev.event_type, ev.target_id, ev.lead_id, ev.lead_title, ev.category, ev.current_stage,
+        ev.actor_id, u.name AS actor_name, u.role AS actor_role,
+        ev.from_stage, ev.to_stage, ev.detail, ev.event_at
+      FROM events ev
+      LEFT JOIN users u ON u.id = ev.actor_id
+      WHERE ${outerConditions.join(' AND ')}
+      ORDER BY ev.event_at DESC
+      LIMIT ${limitP}
+    `;
+
+    const { rows } = await db.query(sql, params);
+    res.json({ updates: rows, count: rows.length });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // ── Sales Leads CRUD ──
 router.get('/sales/leads', auth, salesAccessOnly, async (req, res) => {
   try {
-    const { stage, category, goal_id, assignee_id, region, lead_source, industry, priority, month, search, product_category } = req.query;
+    const {
+      stage, category, goal_id, assignee_id, region, lead_source, industry,
+      priority, month, search, product_category,
+      date_filter, start_date, end_date, updated_by
+    } = req.query;
 
     let conditions = ['1=1'];
     let params = [];
@@ -4653,6 +4998,43 @@ router.get('/sales/leads', auth, salesAccessOnly, async (req, res) => {
       conditions.push(`(LOWER(l.title) LIKE $${paramIdx} OR LOWER(l.city) LIKE $${paramIdx} OR LOWER(l.consultant_name) LIKE $${paramIdx})`);
       params.push(`%${search.toLowerCase().trim()}%`);
       paramIdx++;
+    }
+
+    const hasEffectiveDateFilter =
+      (date_filter && ['today', 'yesterday', 'week', 'month'].includes(date_filter.toLowerCase())) ||
+      (date_filter && date_filter.toLowerCase() === 'custom' && ((start_date && /^\d{4}-\d{2}-\d{2}$/.test(start_date)) || (end_date && /^\d{4}-\d{2}-\d{2}$/.test(end_date))));
+    const hasUpdatedBy = updated_by && Number.isFinite(parseInt(updated_by, 10));
+    if (hasEffectiveDateFilter || hasUpdatedBy) {
+      const addP = (v) => {
+        params.push(v);
+        return `$${paramIdx++}`;
+      };
+      const ubParam = hasUpdatedBy ? addP(parseInt(updated_by, 10)) : null;
+      const makeMatch = (tsCol, actorCol) => {
+        const parts = [];
+        if (hasEffectiveDateFilter) {
+          const dc = buildSalesIstDateCondition(tsCol, date_filter, start_date, end_date, params, addP);
+          if (dc) parts.push(dc);
+        }
+        if (ubParam) parts.push(`${actorCol} = ${ubParam}`);
+        return parts.length > 0 ? `(${parts.join(' AND ')})` : null;
+      };
+      const existsCond = (sqlPrefix, cond) => (cond ? `${sqlPrefix} ${cond})` : null);
+
+      const orParts = [
+        existsCond('EXISTS (SELECT 1 FROM sales_stage_history sh WHERE sh.lead_id = l.id AND', makeMatch('sh.created_at', 'sh.changed_by')),
+        existsCond('EXISTS (SELECT 1 FROM sales_daily_logs dl WHERE dl.lead_id = l.id AND', makeMatch('COALESCE(dl.updated_at, dl.created_at)', 'dl.user_id')),
+        existsCond('EXISTS (SELECT 1 FROM sales_daily_log_comments dlc JOIN sales_daily_logs dl ON dl.id = dlc.log_id WHERE dl.lead_id = l.id AND', makeMatch('dlc.created_at', 'dlc.user_id')),
+        existsCond('EXISTS (SELECT 1 FROM sales_lead_activities a WHERE a.lead_id = l.id AND', makeMatch('a.created_at', 'a.logged_by')),
+        existsCond('EXISTS (SELECT 1 FROM sales_lead_problems pr WHERE pr.lead_id = l.id AND', makeMatch('COALESCE(pr.updated_at, pr.created_at)', 'pr.user_id')),
+        existsCond('EXISTS (SELECT 1 FROM sales_lead_problem_replies prr JOIN sales_lead_problems pr ON pr.id = prr.problem_id WHERE pr.lead_id = l.id AND', makeMatch('prr.created_at', 'prr.user_id')),
+        makeMatch('l.created_at', 'l.creator_id'),
+        ubParam ? makeMatch('l.stage_updated_at', 'l.stage_updated_by') : (hasEffectiveDateFilter ? makeMatch('l.updated_at', 'l.creator_id') : null)
+      ].filter(Boolean);
+
+      if (orParts.length > 0) {
+        conditions.push(`(${orParts.join(' OR ')})`);
+      }
     }
 
     const queryStr = `
@@ -4775,6 +5157,10 @@ router.post('/sales/leads', auth, salesWriteOnly, async (req, res) => {
     const effectiveAssignee = (req.user.role === 'sales_executive')
       ? req.user.id
       : (assignee_id || req.user.id);
+
+    if (inactiveUserIds.has(Number(effectiveAssignee))) {
+      return res.status(400).json({ error: 'Cannot assign a new sales lead to an employee who has left the company.' });
+    }
 
     const now = new Date();
     const enquiryMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;

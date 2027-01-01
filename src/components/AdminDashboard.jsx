@@ -9,7 +9,8 @@ import {
   LayoutDashboard, Briefcase, Users, Plus, Search, Grid3X3, List,
   UserPlus, Trash2, Filter, ListTodo, CheckCircle,
   MessageSquare, X, Shield, Edit2, FolderGit2, ShieldCheck, TrendingUp,
-  User, AlertTriangle, ExternalLink, ShieldAlert, Building2, ArrowLeft, Award, Target
+  User, AlertTriangle, ExternalLink, ShieldAlert, Building2, ArrowLeft, Award, Target,
+  UserMinus, RotateCcw
 } from 'lucide-react';
 import ProjectsList from './ProjectsList';
 import ProjectDetail from './ProjectDetail';
@@ -120,6 +121,9 @@ export default function AdminDashboard({ user }) {
   const [editingUser, setEditingUser] = useState(null);
   const [deleteTask, setDeleteTask] = useState(null);
   const [deleteUser, setDeleteUser] = useState(null);
+  const [markLeftTarget, setMarkLeftTarget] = useState(null);
+  const [leftReason, setLeftReason] = useState('');
+  const [leftBusy, setLeftBusy] = useState(false);
   const [detailTask, setDetailTask] = useState(null);
   const [compact, setCompact] = useState(false);
   const [selectedProject, setSelectedProject] = useState(null);
@@ -378,18 +382,9 @@ export default function AdminDashboard({ user }) {
     fetchAll();
     window.addEventListener('task-updated', fetchAll);
     window.addEventListener('sales-updated', fetchAll);
-    const handleOpenLead = (e) => {
-      if (e.detail && e.detail.leadId) {
-        setTargetLeadId(e.detail.leadId);
-        setActiveTab('sales');
-        window.location.hash = '#sales';
-      }
-    };
-    window.addEventListener('open-sales-lead', handleOpenLead);
     return () => {
       window.removeEventListener('task-updated', fetchAll);
       window.removeEventListener('sales-updated', fetchAll);
-      window.removeEventListener('open-sales-lead', handleOpenLead);
     };
   }, []);
 
@@ -424,6 +419,43 @@ export default function AdminDashboard({ user }) {
         api.getDashboardStats().then(setStats).catch(() => {});
       } catch {}
       setDeleteUser(null);
+    }
+  };
+
+  const handleConfirmMarkLeft = async (e) => {
+    e.preventDefault();
+    if (!markLeftTarget) return;
+    setLeftBusy(true);
+    try {
+      const res = await api.updateUserStatus(markLeftTarget.id, {
+        is_active: false,
+        left_reason: leftReason.trim()
+      });
+      const updated = res?.user;
+      if (updated) {
+        setEmployees(prev => prev.map(emp => emp.id === updated.id ? { ...emp, ...updated } : emp));
+        setSelectedEmp(prev => (prev && prev.id === updated.id ? { ...prev, ...updated } : prev));
+      }
+      setMarkLeftTarget(null);
+      setLeftReason('');
+    } catch (err) {
+      alert(err.message || 'Failed to mark user as Left');
+    } finally {
+      setLeftBusy(false);
+    }
+  };
+
+  const handleReactivateUser = async (emp) => {
+    if (!window.confirm(`Reactivate ${emp.name}? They will be able to log in and receive new assignments again.`)) return;
+    try {
+      const res = await api.updateUserStatus(emp.id, { is_active: true });
+      const updated = res?.user;
+      if (updated) {
+        setEmployees(prev => prev.map(e => e.id === updated.id ? { ...e, ...updated } : e));
+        setSelectedEmp(prev => (prev && prev.id === updated.id ? { ...prev, ...updated } : prev));
+      }
+    } catch (err) {
+      alert(err.message || 'Failed to reactivate user');
     }
   };
 
@@ -772,15 +804,43 @@ export default function AdminDashboard({ user }) {
               >
                 👁 Sales Work: {selectedEmp.can_view_sales_profiles ? 'ON' : 'OFF'}
               </button>
+              {selectedEmp.is_active === false && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-gray-600 bg-gray-100 border border-gray-300 px-2 py-0.5 rounded">
+                  Left{selectedEmp.left_at ? ` • ${new Date(selectedEmp.left_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}` : ''}
+                </span>
+              )}
+              {selectedEmp.is_active === false && selectedEmp.left_reason && (
+                <span className="text-[10px] text-gray-500 italic">({selectedEmp.left_reason})</span>
+              )}
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              onClick={() => { setEditTask(null); setDefaultAssigneeId(selectedEmp.id); setShowTaskModal(true); }}
-              className="bg-amber-500 hover:bg-amber-600 text-white text-[10px] sm:text-xs font-bold px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" /> Assign Task to {selectedEmp.name ? selectedEmp.name.split(' ')[0] : 'Employee'}
-            </button>
+            {selectedEmp.is_active !== false ? (
+              <button
+                onClick={() => { setEditTask(null); setDefaultAssigneeId(selectedEmp.id); setShowTaskModal(true); }}
+                className="bg-amber-500 hover:bg-amber-600 text-white text-[10px] sm:text-xs font-bold px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" /> Assign Task to {selectedEmp.name ? selectedEmp.name.split(' ')[0] : 'Employee'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => handleReactivateUser(selectedEmp)}
+                className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] sm:text-xs font-bold px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" /> Reactivate
+              </button>
+            )}
+            {selectedEmp.is_active !== false && selectedEmp.id !== user.id && !selectedEmp.is_super_admin && (
+              <button
+                type="button"
+                onClick={() => { setMarkLeftTarget(selectedEmp); setLeftReason(''); }}
+                className="bg-gray-100 hover:bg-red-50 text-gray-600 hover:text-red-700 border border-gray-200 hover:border-red-200 text-[10px] sm:text-xs font-semibold px-2.5 py-1 sm:py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer"
+                title="Mark this employee as having left the company (keeps all history intact)"
+              >
+                <UserMinus className="w-3.5 h-3.5" /> Mark as Left
+              </button>
+            )}
             {(selectedEmp.role === 'sales_manager' || selectedEmp.role === 'sales_executive' || selectedEmp.can_access_sales) && (
               <button
                 onClick={() => {
@@ -1689,7 +1749,7 @@ export default function AdminDashboard({ user }) {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-            {employees.filter(e => e.role !== 'admin').map((emp) => {
+            {employees.filter(e => e.role !== 'admin' && e.is_active !== false).map((emp) => {
               const isDedicatedSales = emp.role === 'sales_manager' || emp.role === 'sales_executive';
               const hasWholeSalesAccess = emp.can_access_sales &&
                 emp.can_access_general_leads !== false &&
@@ -1784,6 +1844,17 @@ export default function AdminDashboard({ user }) {
                           <Edit2 className="w-3.5 h-3.5" />
                         </button>
                         <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setMarkLeftTarget(emp);
+                            setLeftReason('');
+                          }}
+                          className="p-1.5 hover:bg-amber-50 rounded-lg text-gray-300 hover:text-amber-700 transition-colors"
+                          title="Mark as Left (keeps all history)"
+                        >
+                          <UserMinus className="w-3.5 h-3.5" />
+                        </button>
+                        <button
                           onClick={(e) => { e.stopPropagation(); setDeleteUser(emp); }}
                           className="p-1.5 hover:bg-red-50 rounded-lg text-gray-300 hover:text-red-500 transition-colors"
                           title="Delete user"
@@ -1850,6 +1921,61 @@ export default function AdminDashboard({ user }) {
               );
             })}
           </div>
+
+          {/* Former / Left Members (history preserved, excluded from new activity) */}
+          {employees.filter(e => e.role !== 'admin' && e.is_active === false).length > 0 && (
+            <div className="pt-4 border-t border-gray-200 space-y-3">
+              <div className="flex items-center gap-2">
+                <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider">
+                  Former / Left Members ({employees.filter(e => e.role !== 'admin' && e.is_active === false).length})
+                </h3>
+                <span className="text-[11px] text-gray-400">All past work &amp; updates remain visible</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                {employees.filter(e => e.role !== 'admin' && e.is_active === false).map((emp) => (
+                  <div
+                    key={emp.id}
+                    onClick={() => handleViewEmployeeTasks(emp)}
+                    className="bg-gray-50/90 border border-gray-200 rounded-xl p-4 hover:bg-white hover:border-gray-300 transition-all cursor-pointer opacity-85 hover:opacity-100"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-full bg-gray-200 border border-gray-300 flex items-center justify-center text-sm font-medium text-gray-500 shrink-0">
+                          {emp.name.charAt(0)}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <p className="text-sm font-medium text-gray-700 truncate">{emp.name}</p>
+                            <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-gray-200 text-gray-600 border border-gray-300">
+                              Left
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-gray-500 uppercase">{emp.role ? emp.role.replace('_', ' ') : ''}</p>
+                          {emp.left_at && (
+                            <p className="text-[10px] text-gray-400 mt-0.5">
+                              Left: {new Date(emp.left_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); handleReactivateUser(emp); }}
+                        className="p-1.5 hover:bg-emerald-50 rounded-lg text-gray-400 hover:text-emerald-700 transition-colors shrink-0"
+                        title="Reactivate user"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <p className="text-xs text-gray-500 mt-3 pt-2 border-t border-gray-200/70">
+                      {emp.completed_task_count || 0} of {emp.task_count || 0} past tasks completed
+                      {emp.left_reason ? ` • ${emp.left_reason}` : ''}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -1949,6 +2075,55 @@ export default function AdminDashboard({ user }) {
         title="Delete Task" message={`Delete "${deleteTask?.title}"? This cannot be undone.`} />
       <ConfirmDeleteModal isOpen={!!deleteUser} onClose={() => setDeleteUser(null)} onConfirm={handleDeleteUser}
         title="Delete User" message={`Remove ${deleteUser?.name} and all their data? This cannot be undone.`} />
+
+      {markLeftTarget && (
+        <div className="fixed inset-0 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 z-50" onClick={() => setMarkLeftTarget(null)}>
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl border border-gray-200 space-y-4" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700">
+                  <UserMinus className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-gray-900">Mark "{markLeftTarget.name}" as Left?</h3>
+                  <p className="text-[11px] text-gray-500">All history &amp; past updates stay 100% intact.</p>
+                </div>
+              </div>
+              <button type="button" onClick={() => setMarkLeftTarget(null)} className="p-1 text-gray-400 hover:text-gray-700 rounded-lg">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded-xl p-3 space-y-1">
+              <p>• Account login &amp; open sessions will be blocked immediately.</p>
+              <p>• Profile stays visible under <strong>Former / Left Members</strong> for everyone.</p>
+              <p>• Excluded from new tasks, leads, ratings, targets, and notifications.</p>
+              <p>• Open tasks/leads remain untouched so you can reassign them anytime.</p>
+            </div>
+
+            <form onSubmit={handleConfirmMarkLeft} className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">Reason / Note (optional)</label>
+                <input
+                  type="text"
+                  value={leftReason}
+                  onChange={(e) => setLeftReason(e.target.value)}
+                  placeholder="e.g. Resigned, Internship completed"
+                  className="input-field text-xs bg-white"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button type="button" onClick={() => setMarkLeftTarget(null)} className="btn-primary text-xs px-3 py-1.5">
+                  Cancel
+                </button>
+                <button type="submit" disabled={leftBusy} className="bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold px-3.5 py-1.5 rounded-lg transition-colors disabled:opacity-50">
+                  {leftBusy ? 'Saving…' : 'Confirm Mark as Left'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
 
 

@@ -22,10 +22,12 @@ export default function App() {
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [detailTask, setDetailTask] = useState(null);
   const [detailLeadId, setDetailLeadId] = useState(null);
+  const [detailLeadFocus, setDetailLeadFocus] = useState(null);
 
   useEffect(() => {
     const handleOpenLead = (e) => {
       if (e.detail?.leadId) {
+        setDetailLeadFocus(e.detail.focus || null);
         setDetailLeadId(e.detail.leadId);
       }
     };
@@ -95,12 +97,13 @@ export default function App() {
         <SalesLeadDetailModal
           leadId={detailLeadId}
           isOpen={!!detailLeadId}
-          onClose={() => setDetailLeadId(null)}
+          initialFocus={detailLeadFocus}
+          onClose={() => { setDetailLeadId(null); setDetailLeadFocus(null); }}
           user={user}
           onUpdated={() => {
             window.dispatchEvent(new CustomEvent('sales-updated'));
           }}
-          canEditSales={true}
+          canEditSales={['admin', 'manager', 'site_manager', 'sales_manager', 'sales_executive'].includes(user?.role) || !!user?.can_access_sales || !!user?.can_access_billing_lakshya || !!user?.can_access_collection_lakshya}
         />
       )}
     </AuthContext.Provider>

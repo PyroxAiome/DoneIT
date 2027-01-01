@@ -161,7 +161,7 @@ export default function ProjectDetail({ project, user, onBack, onUpdate }) {
     }
   };
 
-  const nonMembers = allEmployees.filter(emp => !members.some(m => m.id === emp.id));
+  const nonMembers = allEmployees.filter(emp => emp.is_active !== false && !members.some(m => m.id === emp.id));
   const currentMember = members.find(m => Number(m.id) === Number(user.id));
   
   // Tab visibility permissions

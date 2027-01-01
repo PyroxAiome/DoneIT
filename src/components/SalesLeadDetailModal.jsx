@@ -73,10 +73,11 @@ const NEGATIVE_REASONS = [
   { value: 'contact_changed', label: '👤 Contact Person Changed' }
 ];
 
-export default function SalesLeadDetailModal({ leadId, isOpen, onClose, user, onUpdated, canEditSales = true }) {
+export default function SalesLeadDetailModal({ leadId, isOpen, onClose, user, onUpdated, canEditSales = true, initialFocus = null }) {
   const canEdit = canEditSales && ['admin', 'sales_manager', 'sales_executive'].includes(user?.role);
   const [lead, setLead] = useState(null);
   const [activeTab, setActiveTab] = useState('pipeline'); // 'pipeline' | 'contacts' | 'daily-logs' | 'timeline' | 'strategy'
+  const [highlightedItemKey, setHighlightedItemKey] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -132,6 +133,14 @@ export default function SalesLeadDetailModal({ leadId, isOpen, onClose, user, on
 
   useEffect(() => {
     if (isOpen && leadId) {
+      if (initialFocus?.tab) {
+        setActiveTab(initialFocus.tab);
+        if (initialFocus.tab === 'strategy_problems') {
+          setProblemFilter('all');
+        }
+      } else {
+        setActiveTab('pipeline');
+      }
       fetchLeadDetails();
     }
     const handleSalesUpdate = () => {
@@ -139,7 +148,27 @@ export default function SalesLeadDetailModal({ leadId, isOpen, onClose, user, on
     };
     window.addEventListener('sales-updated', handleSalesUpdate);
     return () => window.removeEventListener('sales-updated', handleSalesUpdate);
-  }, [isOpen, leadId]);
+  }, [isOpen, leadId, initialFocus?.seq]);
+
+  useEffect(() => {
+    if (!isOpen || !initialFocus?.itemType || !initialFocus?.itemId) return;
+    if (initialFocus.itemType === 'lead' || initialFocus.itemType === 'log') return;
+    if (loading) return;
+    if (initialFocus.tab === 'strategy_problems' && loadingProblems) return;
+    const domId = `sales-item-${initialFocus.itemType}-${initialFocus.itemId}`;
+    const timer = setTimeout(() => {
+      const el = document.getElementById(domId);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setHighlightedItemKey(`${initialFocus.itemType}-${initialFocus.itemId}`);
+      }
+    }, 120);
+    const clearTimer = setTimeout(() => setHighlightedItemKey(''), 3600);
+    return () => {
+      clearTimeout(timer);
+      clearTimeout(clearTimer);
+    };
+  }, [isOpen, initialFocus?.seq, loading, loadingProblems, activeTab, lead?.id, problems.length]);
 
   const fetchLeadDetails = async () => {
     setLoading(true);
@@ -805,7 +834,11 @@ export default function SalesLeadDetailModal({ leadId, isOpen, onClose, user, on
                       return (
                         <div className="relative border-l-2 border-gray-200 ml-3 space-y-4 pl-4">
                           {visibleHistory.map((h, i) => (
-                            <div key={h.id || i} className="relative text-xs space-y-1">
+                            <div
+                              key={h.id || i}
+                              id={h.id ? `sales-item-stage-${h.id}` : undefined}
+                              className={`relative text-xs space-y-1 rounded-lg transition-all ${highlightedItemKey === `stage-${h.id}` ? 'ring-2 ring-amber-400 bg-amber-50/70 p-2 -ml-2' : ''}`}
+                            >
                               <div className="absolute -left-[23px] top-0.5 w-3 h-3 rounded-full bg-amber-500 border-2 border-white" />
                               <div className="flex items-center justify-between">
                                 <div className="font-semibold text-gray-900 flex items-center gap-1.5 flex-wrap">
@@ -1215,7 +1248,11 @@ export default function SalesLeadDetailModal({ leadId, isOpen, onClose, user, on
                   ) : (
                     <div className="relative border-l-2 border-gray-200 ml-3 space-y-4 pl-4">
                       {lead.activities?.map(act => (
-                        <div key={act.id} className="relative text-xs space-y-1">
+                        <div
+                          key={act.id}
+                          id={`sales-item-act-${act.id}`}
+                          className={`relative text-xs space-y-1 rounded-lg transition-all ${highlightedItemKey === `act-${act.id}` ? 'ring-2 ring-amber-400 bg-amber-50/70 p-2 -ml-2' : ''}`}
+                        >
                           <div className={`absolute -left-[23px] top-0.5 w-3 h-3 rounded-full border-2 border-white ${act.activity_type === 'negative_event' ? 'bg-red-500' : 'bg-amber-500'}`} />
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2 flex-wrap">
@@ -1505,7 +1542,11 @@ export default function SalesLeadDetailModal({ leadId, isOpen, onClose, user, on
                           return true;
                         })
                         .map(p => (
-                          <div key={p.id} className="p-4 bg-white border border-slate-200 rounded-2xl space-y-3.5 shadow-2xs">
+                          <div
+                            key={p.id}
+                            id={`sales-item-prob-${p.id}`}
+                            className={`p-4 border rounded-2xl space-y-3.5 shadow-2xs transition-all ${highlightedItemKey === `prob-${p.id}` ? 'bg-amber-50/60 border-amber-400 ring-2 ring-amber-400' : 'bg-white border-slate-200'}`}
+                          >
                             {/* Header */}
                             <div className="flex items-start justify-between gap-3">
                               <div className="space-y-1">

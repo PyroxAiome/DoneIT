@@ -184,7 +184,7 @@ export default function TaskDetailModal({ isOpen, onClose, task, onTaskUpdated, 
        api.getDailyLogs(task.id).then(setDailyLogs).catch(() => {});
        api.getExplanations(task.id).then(setExplanationsList).catch(() => {});
        api.getDependencies(task.id).then(setDependencies).catch(() => {});
-       api.getEmployees(true).then(setUsers).catch(() => {});
+       api.getEmployees(true).then(list => setUsers((list || []).filter(u => u.is_active !== false))).catch(() => {});
      }
    }, [isOpen, task?.id]);
 

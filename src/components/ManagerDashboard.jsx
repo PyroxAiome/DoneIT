@@ -538,15 +538,22 @@ export default function ManagerDashboard({ user }) {
                   {selectedEmp.can_access_sales ? '💼 Whole Sales Access' : 'No Sales Access'}
                 </span>
               )}
+              {selectedEmp.is_active === false && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-gray-600 bg-gray-100 border border-gray-300 px-2 py-0.5 rounded">
+                  Left{selectedEmp.left_at ? ` • ${new Date(selectedEmp.left_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}` : ''}
+                </span>
+              )}
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              onClick={() => { setEditTask(null); setDefaultAssigneeId(selectedEmp.id); setShowTaskModal(true); }}
-              className="bg-amber-500 hover:bg-amber-600 text-white text-[10px] sm:text-xs font-bold px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" /> Assign Task to {selectedEmp.name ? selectedEmp.name.split(' ')[0] : 'Employee'}
-            </button>
+            {selectedEmp.is_active !== false && (
+              <button
+                onClick={() => { setEditTask(null); setDefaultAssigneeId(selectedEmp.id); setShowTaskModal(true); }}
+                className="bg-amber-500 hover:bg-amber-600 text-white text-[10px] sm:text-xs font-bold px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" /> Assign Task to {selectedEmp.name ? selectedEmp.name.split(' ')[0] : 'Employee'}
+              </button>
+            )}
             {(selectedEmp.role === 'sales_manager' || selectedEmp.role === 'sales_executive' || selectedEmp.can_access_sales) && userHasSales && (
               <button
                 onClick={() => {
@@ -817,7 +824,7 @@ export default function ManagerDashboard({ user }) {
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-            {employees.filter(e => e.role !== 'admin').map((emp) => {
+            {employees.filter(e => e.role !== 'admin' && e.is_active !== false).map((emp) => {
               const isSelf = emp.id === user.id;
               return (
                 <div key={emp.id} className={`bg-white border border-gray-200 rounded-xl p-4 hover:shadow-md hover:border-gray-300 transition-all cursor-pointer ${isSelf ? 'ring-1 ring-amber-500/30' : ''}`}
@@ -900,6 +907,44 @@ export default function ManagerDashboard({ user }) {
               );
             })}
           </div>
+
+          {employees.filter(e => e.role !== 'admin' && e.is_active === false).length > 0 && (
+            <div className="pt-4 border-t border-gray-200 space-y-3">
+              <div className="flex items-center gap-2">
+                <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider">
+                  Former / Left Members ({employees.filter(e => e.role !== 'admin' && e.is_active === false).length})
+                </h3>
+                <span className="text-[11px] text-gray-400">All past work &amp; updates remain visible</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                {employees.filter(e => e.role !== 'admin' && e.is_active === false).map((emp) => (
+                  <div
+                    key={emp.id}
+                    onClick={() => handleViewEmployeeTasks(emp)}
+                    className="bg-gray-50/90 border border-gray-200 rounded-xl p-4 hover:bg-white hover:border-gray-300 transition-all cursor-pointer opacity-85 hover:opacity-100"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-full bg-gray-200 border border-gray-300 flex items-center justify-center text-sm font-medium text-gray-500 shrink-0">
+                        {emp.name.charAt(0)}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="text-sm font-medium text-gray-700 truncate">{emp.name}</p>
+                          <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-gray-200 text-gray-600 border border-gray-300">
+                            Left
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-gray-500 uppercase">{emp.role ? emp.role.replace('_', ' ') : ''}</p>
+                      </div>
+                    </div>
+                    <p className="text-xs text-gray-500 mt-3 pt-2 border-t border-gray-200/70">
+                      {emp.completed_task_count || 0} of {emp.task_count || 0} past tasks completed
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

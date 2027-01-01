@@ -56,6 +56,9 @@ export const api = {
   deleteUser: (id) =>
     request(`/users/${id}`, { method: 'DELETE' }),
 
+  updateUserStatus: (id, data) =>
+    request(`/users/${id}/status`, { method: 'PUT', body: JSON.stringify(data) }),
+
   updateUser: (id, data) =>
     request(`/users/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
 
@@ -484,8 +487,25 @@ export const api = {
     if (params.product_category) qs.set('product_category', params.product_category);
     if (params.month) qs.set('month', params.month);
     if (params.search) qs.set('search', params.search);
+    if (params.date_filter && params.date_filter !== 'all') qs.set('date_filter', params.date_filter);
+    if (params.start_date) qs.set('start_date', params.start_date);
+    if (params.end_date) qs.set('end_date', params.end_date);
+    if (params.updated_by) qs.set('updated_by', params.updated_by);
     const q = qs.toString();
     return request(`/sales/leads${q ? '?' + q : ''}`);
+  },
+
+  getSalesUpdates: (params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.category) qs.set('category', params.category);
+    if (params.date_filter && params.date_filter !== 'all') qs.set('date_filter', params.date_filter);
+    if (params.start_date) qs.set('start_date', params.start_date);
+    if (params.end_date) qs.set('end_date', params.end_date);
+    if (params.updated_by) qs.set('updated_by', params.updated_by);
+    if (params.search) qs.set('search', params.search);
+    if (params.limit) qs.set('limit', params.limit);
+    const q = qs.toString();
+    return request(`/sales/updates${q ? '?' + q : ''}`);
   },
 
   getSalesLead: (id) => request(`/sales/leads/${id}`),

@@ -171,6 +171,13 @@ export default function Header({ user, onLogout, onChangePassword, onViewTask })
 
   const unreadCount = notifications.filter(n => !n.is_read).length;
 
+  const parseMonthLabelToYYYYMM = (label) => {
+    if (!label) return '';
+    const d = new Date(`1 ${label.trim()}`);
+    if (Number.isNaN(d.getTime())) return '';
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  };
+
   const handleNotificationClick = async (n) => {
     setShowNotifications(false);
     if (!n.is_read) {
@@ -179,12 +186,109 @@ export default function Header({ user, onLogout, onChangePassword, onViewTask })
         setNotifications(prev => prev.map(item => item.id === n.id ? { ...item, is_read: 1 } : item));
       } catch {}
     }
+
+    const msg = String(n.message || '');
+    const lower = msg.toLowerCase();
+
+    // 1. Task notifications (all roles)
     if (n.task_id && onViewTask) {
       onViewTask({ id: n.task_id });
-    } else if (n.lead_id) {
-      window.dispatchEvent(new CustomEvent('open-sales-lead', { detail: { leadId: n.lead_id } }));
-    } else if (n.message && n.message.toLowerCase().includes('feedback')) {
-      window.location.hash = 'feedback';
+      return;
+    }
+
+    // 2. Sales Lead notifications (global modal opens on exact tab for ALL roles)
+    if (n.lead_id) {
+      let tab = 'pipeline';
+      if (/issue|problem|leverage|replied to issue/.test(lower)) {
+        tab = 'strategy_problems';
+      } else if (/activity|call logged|meeting logged|follow.?up logged/.test(lower)) {
+        tab = 'timeline';
+      }
+      window.dispatchEvent(new CustomEvent('open-sales-lead', {
+        detail: { leadId: n.lead_id, focus: { tab, seq: Date.now() } }
+      }));
+      return;
+    }
+
+    // 3. Project notifications (exact sub-tab: documents / inventory / billing / tasks)
+    if (n.project_id) {
+      let pTab = 'tasks';
+      if (/document|vault|challan|dc #|level 1|level 2/.test(lower)) {
+        pTab = 'documents';
+      } else if (/inventory|receipt|material|scrap|audit|stock|usage/.test(lower)) {
+        pTab = 'inventory';
+      } else if (/invoice|bill|payment|milestone|collection/.test(lower)) {
+        pTab = 'billing';
+      }
+      window.location.hash = `#projects/${n.project_id}/${pTab}`;
+      return;
+    }
+
+    // 4. Ratings notifications (concern raised/resolved, rating updated, note added, EOTM)
+    const concernRaisedMatch = msg.match(/raised a rating concern for\s+(.+?)\s*\(([A-Za-z]+\s+\d{4})\)/i);
+    if (concernRaisedMatch) {
+      const focus = {
+        scope: 'team',
+        month: parseMonthLabelToYYYYMM(concernRaisedMatch[2]),
+        employeeName: concernRaisedMatch[1].trim(),
+        modalTab: 'concerns',
+        seq: Date.now()
+      };
+      try { sessionStorage.setItem('doneit_rating_focus', JSON.stringify(focus)); } catch {}
+      window.location.hash = '#ratings';
+      window.dispatchEvent(new CustomEvent('focus-rating-notification', { detail: focus }));
+      return;
+    }
+
+    const concernResolvedMatch = msg.match(/rating concern for\s+([A-Za-z]+\s+\d{4})/i);
+    if (concernResolvedMatch) {
+      const focus = {
+        scope: 'team',
+        month: parseMonthLabelToYYYYMM(concernResolvedMatch[1]),
+        seq: Date.now()
+      };
+      try { sessionStorage.setItem('doneit_rating_focus', JSON.stringify(focus)); } catch {}
+      window.location.hash = '#ratings';
+      window.dispatchEvent(new CustomEvent('focus-rating-notification', { detail: focus }));
+      return;
+    }
+
+    const myRatingMatch = msg.match(/(?:your rating for|new rating note for|employee of the month for)\s+([A-Za-z]+\s+\d{4})/i);
+    if (myRatingMatch || /employee of the month|rating note|your rating/.test(lower)) {
+      const focus = {
+        scope: 'me',
+        month: myRatingMatch ? parseMonthLabelToYYYYMM(myRatingMatch[1]) : '',
+        seq: Date.now()
+      };
+      try { sessionStorage.setItem('doneit_rating_focus', JSON.stringify(focus)); } catch {}
+      window.location.hash = '#ratings';
+      window.dispatchEvent(new CustomEvent('focus-rating-notification', { detail: focus }));
+      return;
+    }
+
+    // 5. Targets notifications (assigned, verified, updated)
+    const targetMatch = msg.match(/target\s+(?:assigned|progress verified|updated)\s+for\s+([A-Za-z]+\s+\d{4})/i);
+    if (targetMatch || /target assigned|target progress|target updated/.test(lower)) {
+      const focus = {
+        scope: 'me',
+        month: targetMatch ? parseMonthLabelToYYYYMM(targetMatch[1]) : '',
+        seq: Date.now()
+      };
+      try { sessionStorage.setItem('doneit_target_focus', JSON.stringify(focus)); } catch {}
+      window.location.hash = '#targets';
+      window.dispatchEvent(new CustomEvent('focus-target-notification', { detail: focus }));
+      return;
+    }
+
+    // 6. Legacy project document / inventory notifications without project_id
+    if (/document|vault|level 1|level 2|dc #|challan|inventory|receipt|material|scrap|audit/.test(lower)) {
+      window.location.hash = '#projects';
+      return;
+    }
+
+    // 7. Admin feedback notifications
+    if (lower.includes('feedback')) {
+      window.location.hash = user?.role === 'admin' ? '#team' : '#feedback';
     }
   };
 

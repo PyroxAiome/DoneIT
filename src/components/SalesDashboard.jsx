@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { api } from '../lib/api';
 import SalesPipelineBoard from './SalesPipelineBoard';
 import SalesLeadModal from './SalesLeadModal';
@@ -9,8 +9,57 @@ import SalesTargetModal from './SalesTargetModal';
 import SalesTargetDashboard from './SalesTargetDashboard';
 import {
   TrendingUp, Target, Plus, Search, Filter, Briefcase,
-  CheckCircle2, Award, Tag, Calendar, UserCheck, Edit2, Trash2
+  CheckCircle2, Award, Tag, Calendar, UserCheck, Edit2, Trash2,
+  Clock, History, X, ChevronRight
 } from 'lucide-react';
+
+const STAGE_LABEL_MAP = {
+  suspect: 'Suspect',
+  prospect: 'Prospect',
+  presentation: 'Presentation',
+  demo: 'Demo',
+  spec_tender: 'Spec of Tender',
+  enquiry: 'Enquiry',
+  quotation: 'Quotation',
+  design_optimisation: 'Design Optimisation',
+  negotiation: 'Negotiation',
+  pending_order_receipts: 'Pending Order Receipts',
+  design_negotiation: 'Design Negotiation',
+  dfp: 'DFP',
+  order: 'Order Confirmed',
+  proforma_invoice: 'Proforma Invoice',
+  tax_invoice: 'Tax Invoice',
+  billing_approved: 'Billing Approved',
+  payment_pending: 'Payment Pending',
+  payment_due: 'Payment Due',
+  followup: 'Collection Followup',
+  partially_collected: 'Partially Collected',
+  fully_collected: 'Fully Collected'
+};
+
+const UPDATE_EVENT_META = {
+  stage_change: { label: 'Stage Move', cls: 'bg-amber-50 text-amber-800 border-amber-200' },
+  daily_log: { label: 'Daily Log', cls: 'bg-blue-50 text-blue-700 border-blue-200' },
+  log_comment: { label: 'Log Comment', cls: 'bg-slate-100 text-slate-700 border-slate-200' },
+  activity: { label: 'Activity', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  problem: { label: 'Issue Raised', cls: 'bg-red-50 text-red-700 border-red-200' },
+  problem_reply: { label: 'Issue Reply', cls: 'bg-orange-50 text-orange-700 border-orange-200' },
+  lead_created: { label: 'New Lead', cls: 'bg-gray-100 text-gray-700 border-gray-200' }
+};
+
+const formatUpdateTimeIST = (ts) => {
+  if (!ts) return '';
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+    timeZone: 'Asia/Kolkata'
+  });
+};
 
 const STAGES = [
   { key: 'suspect', label: 'Suspect' },
@@ -61,12 +110,32 @@ export default function SalesDashboard({ user, initialAssigneeId = '', initialLe
 
   // Filter states
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search), 220);
+    return () => clearTimeout(t);
+  }, [search]);
   const [stageFilter, setStageFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
   const [sourceFilter, setSourceFilter] = useState('');
   const [regionFilter, setRegionFilter] = useState('');
   const [priorityFilter, setPriorityFilter] = useState('');
   const [assigneeFilter, setAssigneeFilter] = useState(initialAssigneeId ? String(initialAssigneeId) : '');
+
+  // Updates / "Who changed what" filter states
+  const [updateDateFilter, setUpdateDateFilter] = useState('all');
+  const [updateStartDate, setUpdateStartDate] = useState('');
+  const [updateEndDate, setUpdateEndDate] = useState('');
+  const [updatedByFilter, setUpdatedByFilter] = useState('');
+  const [showUpdatesFeed, setShowUpdatesFeed] = useState(false);
+  const [updatesList, setUpdatesList] = useState([]);
+  const [updatesLoading, setUpdatesLoading] = useState(false);
+  const [hasLoadedUpdates, setHasLoadedUpdates] = useState(false);
+  const [updatesRefreshKey, setUpdatesRefreshKey] = useState(0);
+  const [isFilteringLeads, setIsFilteringLeads] = useState(false);
+  const leadsSeqRef = useRef(0);
+  const updatesSeqRef = useRef(0);
 
   // Modals
   const [showLeadModal, setShowLeadModal] = useState(false);
@@ -75,6 +144,24 @@ export default function SalesDashboard({ user, initialAssigneeId = '', initialLe
   const [editingGoal, setEditingGoal] = useState(null);
   const [showTargetModal, setShowTargetModal] = useState(false);
   const [selectedLeadId, setSelectedLeadId] = useState(null);
+  const [selectedLeadFocus, setSelectedLeadFocus] = useState(null);
+
+  const openLeadWithFocus = (ev) => {
+    const rawFallbackId = ev.event_id ? String(ev.event_id).split('-').pop() : null;
+    const targetId = ev.target_id || (rawFallbackId ? Number(rawFallbackId) : null);
+    let focus = { tab: 'pipeline', itemType: 'lead', itemId: ev.lead_id, seq: Date.now() };
+    if (ev.event_type === 'problem' || ev.event_type === 'problem_reply') {
+      focus = { tab: 'strategy_problems', itemType: 'prob', itemId: targetId, seq: Date.now() };
+    } else if (ev.event_type === 'activity') {
+      focus = { tab: 'timeline', itemType: 'act', itemId: targetId, seq: Date.now() };
+    } else if (ev.event_type === 'stage_change') {
+      focus = { tab: 'pipeline', itemType: 'stage', itemId: targetId, seq: Date.now() };
+    } else if (ev.event_type === 'daily_log' || ev.event_type === 'log_comment') {
+      focus = { tab: 'pipeline', itemType: 'log', itemId: targetId, seq: Date.now() };
+    }
+    setSelectedLeadFocus(focus);
+    setSelectedLeadId(ev.lead_id);
+  };
 
   useEffect(() => {
     if (initialAssigneeId !== undefined && initialAssigneeId !== null) {
@@ -97,59 +184,116 @@ export default function SalesDashboard({ user, initialAssigneeId = '', initialLe
     }
   }, [initialLeadId]);
 
+  // Load employees once on mount (never re-fetch on filter clicks!)
   useEffect(() => {
-    fetchAllData();
+    let active = true;
+    api.getEmployees(true)
+      .then(res => { if (active) setEmployees(res || []); })
+      .catch(err => console.error('Sales employees fetch error:', err));
+    return () => { active = false; };
+  }, []);
 
-    const handleUpdate = () => fetchAllData();
-    const handleOpenLead = (e) => {
-      if (e.detail && e.detail.leadId) {
-        setSelectedLeadId(e.detail.leadId);
-      }
-    };
-    window.addEventListener('sales-updated', handleUpdate);
-    window.addEventListener('open-sales-lead', handleOpenLead);
-    return () => {
-      window.removeEventListener('sales-updated', handleUpdate);
-      window.removeEventListener('open-sales-lead', handleOpenLead);
-    };
-  }, [subCategory, selectedGoalId, stageFilter, productFilter, sourceFilter, regionFilter, priorityFilter, assigneeFilter]);
+  const fetchGoalsOnly = useCallback(async () => {
+    try {
+      const lakshyaTypeParam = subCategory.includes('lakshya') ? subCategory.replace('_lakshya', '') : 'general';
+      const goalsRes = await api.getSalesGoals(lakshyaTypeParam);
+      setGoals(goalsRes || []);
+    } catch (err) {
+      console.error('Sales goals fetch error:', err);
+    }
+  }, [subCategory]);
 
-  const fetchAllData = async () => {
-    // Only show full loading spinner if initial load and no leads exist
+  useEffect(() => {
+    fetchGoalsOnly();
+  }, [fetchGoalsOnly]);
+
+  const fetchLeadsOnly = useCallback(async () => {
+    const seq = ++leadsSeqRef.current;
     if (isInitialLoad && leads.length === 0) {
       setLoading(true);
+    } else {
+      setIsFilteringLeads(true);
     }
     try {
-      const lakshyaTypeParam = subCategory.includes('lakshya') ? subCategory.replace('_lakshya', '') : '';
-      const [leadsRes, goalsRes, empRes] = await Promise.all([
-        api.getSalesLeads({
-          category: subCategory,
-          goal_id: selectedGoalId,
-          stage: stageFilter,
-          product_category: productFilter,
-          lead_source: sourceFilter,
-          region: regionFilter,
-          priority: priorityFilter,
-          assignee_id: assigneeFilter,
-          search: search
-        }),
-        api.getSalesGoals(lakshyaTypeParam),
-        api.getEmployees(true)
-      ]);
-      setLeads(leadsRes);
-      setGoals(goalsRes);
-      setEmployees(empRes);
+      const leadsRes = await api.getSalesLeads({
+        category: subCategory,
+        goal_id: selectedGoalId,
+        stage: stageFilter,
+        product_category: productFilter,
+        lead_source: sourceFilter,
+        region: regionFilter,
+        priority: priorityFilter,
+        assignee_id: assigneeFilter,
+        search: debouncedSearch,
+        date_filter: updateDateFilter,
+        start_date: updateDateFilter === 'custom' ? updateStartDate : undefined,
+        end_date: updateDateFilter === 'custom' ? updateEndDate : undefined,
+        updated_by: updatedByFilter || undefined
+      });
+      if (seq === leadsSeqRef.current) {
+        setLeads(leadsRes || []);
+      }
     } catch (err) {
-      console.error('Sales fetch error:', err);
+      console.error('Sales leads fetch error:', err);
     } finally {
-      setLoading(false);
-      setIsInitialLoad(false);
+      if (seq === leadsSeqRef.current) {
+        setLoading(false);
+        setIsInitialLoad(false);
+        setIsFilteringLeads(false);
+      }
     }
-  };
+  }, [subCategory, selectedGoalId, stageFilter, productFilter, sourceFilter, regionFilter, priorityFilter, assigneeFilter, debouncedSearch, updateDateFilter, updateStartDate, updateEndDate, updatedByFilter]);
+
+  const fetchAllData = useCallback(async () => {
+    await Promise.all([fetchLeadsOnly(), fetchGoalsOnly()]);
+    setUpdatesRefreshKey(k => k + 1);
+  }, [fetchLeadsOnly, fetchGoalsOnly]);
+
+  useEffect(() => {
+    fetchLeadsOnly();
+  }, [fetchLeadsOnly]);
+
+  useEffect(() => {
+    const handleUpdate = () => fetchAllData();
+    window.addEventListener('sales-updated', handleUpdate);
+    return () => {
+      window.removeEventListener('sales-updated', handleUpdate);
+    };
+  }, [fetchAllData]);
+
+  useEffect(() => {
+    const shouldFetchUpdates = showUpdatesFeed || updateDateFilter !== 'all' || !!updatedByFilter;
+    if (!shouldFetchUpdates) return;
+    const seq = ++updatesSeqRef.current;
+    const loadUpdates = async () => {
+      setUpdatesLoading(true);
+      try {
+        const res = await api.getSalesUpdates({
+          category: subCategory,
+          date_filter: updateDateFilter,
+          start_date: updateDateFilter === 'custom' ? updateStartDate : undefined,
+          end_date: updateDateFilter === 'custom' ? updateEndDate : undefined,
+          updated_by: updatedByFilter || undefined,
+          search: debouncedSearch
+        });
+        if (seq === updatesSeqRef.current) {
+          setUpdatesList(res?.updates || []);
+          setHasLoadedUpdates(true);
+        }
+      } catch (err) {
+        console.error('Sales updates fetch error:', err);
+      } finally {
+        if (seq === updatesSeqRef.current) {
+          setUpdatesLoading(false);
+        }
+      }
+    };
+    loadUpdates();
+  }, [showUpdatesFeed, subCategory, updateDateFilter, updateStartDate, updateEndDate, updatedByFilter, debouncedSearch, updatesRefreshKey]);
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
-    fetchAllData();
+    setDebouncedSearch(search);
   };
 
   const formatCurrency = (val) => {
@@ -696,7 +840,215 @@ export default function SalesDashboard({ user, initialAssigneeId = '', initialLe
             </div>
           </div>
         )}
+
+        {/* Updates Date & Actor Filter Strip (Who updated what & when) */}
+        {activeTab === 'board' && (
+          <div className="pt-3 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-1 bg-gray-50 border border-gray-200 rounded-lg p-1">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 px-1.5 flex items-center gap-1">
+                  <Clock className="w-3 h-3 text-amber-600" />
+                  Updates:
+                </span>
+                {[
+                  { key: 'all', label: 'All' },
+                  { key: 'today', label: 'Today' },
+                  { key: 'yesterday', label: 'Yesterday' },
+                  { key: 'week', label: 'Week' },
+                  { key: 'custom', label: 'Custom' }
+                ].map(opt => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => {
+                      setUpdateDateFilter(opt.key);
+                      if (opt.key !== 'all') setShowUpdatesFeed(true);
+                    }}
+                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors ${
+                      updateDateFilter === opt.key
+                        ? 'bg-amber-500 text-white shadow-2xs'
+                        : 'text-gray-600 hover:bg-gray-200/70'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              {updateDateFilter === 'custom' && (
+                <div className="inline-flex items-center gap-1.5 text-xs">
+                  <input
+                    type="date"
+                    value={updateStartDate}
+                    onChange={(e) => setUpdateStartDate(e.target.value)}
+                    className="px-2 py-1 text-xs border border-gray-200 rounded-lg bg-gray-50 text-gray-700"
+                    title="From date"
+                  />
+                  <span className="text-gray-400 text-[11px]">to</span>
+                  <input
+                    type="date"
+                    value={updateEndDate}
+                    onChange={(e) => setUpdateEndDate(e.target.value)}
+                    className="px-2 py-1 text-xs border border-gray-200 rounded-lg bg-gray-50 text-gray-700"
+                    title="To date"
+                  />
+                </div>
+              )}
+
+              <select
+                value={updatedByFilter}
+                onChange={(e) => {
+                  setUpdatedByFilter(e.target.value);
+                  if (e.target.value) setShowUpdatesFeed(true);
+                }}
+                className="px-2.5 py-1.5 text-xs border border-gray-200 rounded-lg bg-gray-50 text-gray-700 font-medium focus:outline-none focus:ring-2 focus:ring-amber-400/50"
+                title="Filter by who made the update"
+              >
+                <option value="">Updated By: Anyone</option>
+                {employees.map(emp => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.name}{emp.role ? ` (${emp.role.replace(/_/g, ' ')})` : ''}{emp.is_active === false ? ' [Left]' : ''}
+                  </option>
+                ))}
+              </select>
+
+              {(updateDateFilter !== 'all' || updatedByFilter) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUpdateDateFilter('all');
+                    setUpdateStartDate('');
+                    setUpdateEndDate('');
+                    setUpdatedByFilter('');
+                  }}
+                  className="px-2.5 py-1.5 text-xs font-semibold text-gray-600 hover:text-red-600 hover:bg-red-50 border border-gray-200 rounded-lg transition-colors flex items-center gap-1"
+                >
+                  <X className="w-3 h-3" />
+                  Clear
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowUpdatesFeed(prev => !prev)}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors flex items-center gap-1.5 ${
+                showUpdatesFeed
+                  ? 'bg-amber-50 text-amber-800 border-amber-300'
+                  : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
+              }`}
+            >
+              <History className="w-3.5 h-3.5 text-amber-600" />
+              {showUpdatesFeed ? 'Hide Updates Feed' : 'View Updates Feed'}
+              {(showUpdatesFeed || updateDateFilter !== 'all' || updatedByFilter) && (
+                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200 tabular-nums transition-opacity duration-150 ${updatesLoading ? 'opacity-60' : 'opacity-100'}`}>
+                  {hasLoadedUpdates ? updatesList.length : '0'}
+                </span>
+              )}
+            </button>
+          </div>
+        )}
       </div>
+
+      {/* Collapsible Updates Feed — Shows exact who changed what in which prospect */}
+      {activeTab === 'board' && showUpdatesFeed && (
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+          <div className="px-4 py-3 border-b border-gray-100 bg-gray-50/70 flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <History className="w-4 h-4 text-amber-600" />
+              <h3 className="text-xs font-bold text-gray-900 uppercase tracking-wide">
+                Prospect Updates Log
+                {updateDateFilter !== 'all' && (
+                  <span className="ml-2 normal-case font-semibold text-amber-700">
+                    ({updateDateFilter === 'today' ? 'Today' : updateDateFilter === 'yesterday' ? 'Yesterday' : updateDateFilter === 'week' ? 'Last 7 Days' : 'Custom Range'})
+                  </span>
+                )}
+              </h3>
+              {updatedByFilter && (
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                  By: {employees.find(e => String(e.id) === String(updatedByFilter))?.name || 'User'}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 text-[11px] text-gray-500">
+              <span>{updatesList.length} {updatesList.length === 1 ? 'update' : 'updates'} • Click any row to open prospect</span>
+              <button
+                type="button"
+                onClick={() => setShowUpdatesFeed(false)}
+                className="p-1 text-gray-400 hover:text-gray-700 rounded hover:bg-gray-200/60"
+                title="Close feed"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {!hasLoadedUpdates && updatesLoading ? (
+            <div className="p-6 text-center text-xs text-gray-500">Loading updates…</div>
+          ) : updatesList.length === 0 ? (
+            <div className={`p-6 text-center text-xs text-gray-500 italic transition-opacity duration-150 ${updatesLoading ? 'opacity-60' : 'opacity-100'}`}>
+              No updates found for the selected filter.
+            </div>
+          ) : (
+            <div className={`max-h-72 overflow-y-auto divide-y divide-gray-100 transition-opacity duration-150 ${updatesLoading ? 'opacity-60' : 'opacity-100'}`}>
+              {updatesList.map(ev => {
+                const meta = UPDATE_EVENT_META[ev.event_type] || { label: ev.event_type, cls: 'bg-gray-100 text-gray-700 border-gray-200' };
+                const fromLabel = ev.from_stage ? (STAGE_LABEL_MAP[ev.from_stage] || ev.from_stage.replace(/_/g, ' ')) : '';
+                const toLabel = ev.to_stage ? (STAGE_LABEL_MAP[ev.to_stage] || ev.to_stage.replace(/_/g, ' ')) : '';
+                const stageMoveText = ev.event_type === 'stage_change'
+                  ? (fromLabel ? `${fromLabel} → ${toLabel}` : `Moved to ${toLabel}`)
+                  : ev.event_type === 'activity' && fromLabel
+                  ? `${fromLabel.replace(/\b\w/g, c => c.toUpperCase())}`
+                  : '';
+
+                return (
+                  <button
+                    key={ev.event_id}
+                    type="button"
+                    onClick={() => openLeadWithFocus(ev)}
+                    className="w-full text-left px-4 py-2.5 hover:bg-amber-50/40 transition-colors flex items-start justify-between gap-3"
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${meta.cls}`}>
+                          {meta.label}
+                        </span>
+                        <span className="text-xs font-bold text-gray-900 truncate">
+                          {ev.lead_title}
+                        </span>
+                        {stageMoveText && (
+                          <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200/80 px-1.5 py-0.5 rounded">
+                            {stageMoveText}
+                          </span>
+                        )}
+                      </div>
+                      {ev.detail && (
+                        <p className="text-xs text-gray-600 line-clamp-1">
+                          {ev.detail}
+                        </p>
+                      )}
+                      <div className="text-[11px] text-gray-500 flex items-center gap-2 flex-wrap">
+                        <span>
+                          Updated by <strong className="text-gray-700">{ev.actor_name || 'System'}</strong>
+                        </span>
+                        <span>•</span>
+                        <span>{formatUpdateTimeIST(ev.event_at)}</span>
+                        {ev.current_stage && (
+                          <>
+                            <span>•</span>
+                            <span className="capitalize">Stage: {STAGE_LABEL_MAP[ev.current_stage] || ev.current_stage.replace(/_/g, ' ')}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-gray-300 shrink-0 mt-1" />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Main Content Area */}
       {loading && leads.length === 0 ? (
@@ -705,20 +1057,22 @@ export default function SalesDashboard({ user, initialAssigneeId = '', initialLe
           Loading sales data...
         </div>
       ) : activeTab === 'board' ? (
-        <SalesPipelineBoard
-          leads={leads}
-          onLeadClick={(l) => setSelectedLeadId(l.id)}
-          onEditLead={canEditSales ? (l) => { setEditingLead(l); setShowLeadModal(true); } : null}
-          onDeleteLead={canEditSales ? async (l) => {
-            if (window.confirm(`Delete lead "${l.title}"?`)) {
-              await api.deleteSalesLead(l.id);
-              fetchAllData();
-            }
-          } : null}
-          userRole={user?.role}
-          subCategory={subCategory}
-          canEditSales={canEditSales}
-        />
+        <div className={`transition-opacity duration-150 ${isFilteringLeads ? 'opacity-70' : 'opacity-100'}`}>
+          <SalesPipelineBoard
+            leads={leads}
+            onLeadClick={(l) => { setSelectedLeadFocus(null); setSelectedLeadId(l.id); }}
+            onEditLead={canEditSales ? (l) => { setEditingLead(l); setShowLeadModal(true); } : null}
+            onDeleteLead={canEditSales ? async (l) => {
+              if (window.confirm(`Delete lead "${l.title}"?`)) {
+                await api.deleteSalesLead(l.id);
+                fetchAllData();
+              }
+            } : null}
+            userRole={user?.role}
+            subCategory={subCategory}
+            canEditSales={canEditSales}
+          />
+        </div>
       ) : activeTab === 'report' ? (
         <SalesMonthlyReport assigneeId={assigneeFilter || (user?.role !== 'admin' && user?.role !== 'manager' ? user?.id : '')} />
       ) : (
@@ -767,7 +1121,8 @@ export default function SalesDashboard({ user, initialAssigneeId = '', initialLe
       <SalesLeadDetailModal
         leadId={selectedLeadId}
         isOpen={!!selectedLeadId}
-        onClose={() => setSelectedLeadId(null)}
+        initialFocus={selectedLeadFocus}
+        onClose={() => { setSelectedLeadId(null); setSelectedLeadFocus(null); }}
         user={user}
         onUpdated={fetchAllData}
         canEditSales={canEditSales}

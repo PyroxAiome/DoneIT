@@ -240,6 +240,36 @@ export default function TargetsTab({ user }) {
 
   const canSwitchScope = !isAdmin && permissions.canViewAll;
 
+  const focusOverrideScopeRef = useRef(false);
+
+  const applyTargetFocus = useCallback((focus) => {
+    if (!focus) return;
+    if (!isAdmin) {
+      focusOverrideScopeRef.current = true;
+      setScope('me');
+    }
+    if (focus.month && /^\d{4}-\d{2}$/.test(focus.month)) {
+      setMonth(focus.month);
+      setSelectedMyMonth(focus.month);
+    }
+  }, [isAdmin]);
+
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem('doneit_target_focus');
+      if (raw) {
+        sessionStorage.removeItem('doneit_target_focus');
+        applyTargetFocus(JSON.parse(raw));
+      }
+    } catch {}
+    const onFocusEvent = (e) => {
+      try { sessionStorage.removeItem('doneit_target_focus'); } catch {}
+      applyTargetFocus(e.detail);
+    };
+    window.addEventListener('focus-target-notification', onFocusEvent);
+    return () => window.removeEventListener('focus-target-notification', onFocusEvent);
+  }, [applyTargetFocus]);
+
   const showToast = (type, text) => {
     setBanner({ type, text });
     setTimeout(() => setBanner(prev => (prev?.text === text ? null : prev)), 3500);
@@ -252,7 +282,7 @@ export default function TargetsTab({ user }) {
       if (res?.history?.length > 0) {
         setSelectedMyMonth(prev => prev || res.history[0].target_month);
       }
-      if (res?.permissions?.canViewAll && !isAdmin && !isHR) {
+      if (res?.permissions?.canViewAll && !isAdmin && !isHR && !focusOverrideScopeRef.current) {
         setScope(prev => (prev === 'me' ? 'team' : prev));
       }
       return res;

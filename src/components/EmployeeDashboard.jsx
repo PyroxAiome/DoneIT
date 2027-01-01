@@ -72,6 +72,7 @@ export default function EmployeeDashboard({ user }) {
   const [editTask, setEditTask] = useState(null);
   const [verificationTask, setVerificationTask] = useState(null);
   const [selectedProject, setSelectedProject] = useState(null);
+  const [projectInitialTab, setProjectInitialTab] = useState('tasks');
   const [defaultAssigneeId, setDefaultAssigneeId] = useState(null);
   const [salesPersonFilter, setSalesPersonFilter] = useState('');
   const [salesLeadFilter, setSalesLeadFilter] = useState(null);
@@ -170,7 +171,23 @@ export default function EmployeeDashboard({ user }) {
 
       if (['projects', 'all', 'work', 'sales', 'targets', 'ratings', 'to_verify', 'completed', 'assigned_by_me', 'verified', 'team', 'feedback'].includes(tabId)) {
         setActiveTab(tabId);
-        if (tabId !== 'projects') setSelectedProject(null);
+        if (tabId === 'projects') {
+          if (parts[1] && parts[1] !== 'employee') {
+            const projId = Number(parts[1]);
+            const pTab = parts[2] || 'tasks';
+            setProjectInitialTab(pTab);
+            if (!selectedProject || selectedProject.id !== projId) {
+              api.getProjects().then(projs => {
+                const found = (projs || []).find(p => p.id === projId);
+                if (found) setSelectedProject(found);
+              }).catch(console.error);
+            }
+          } else if (!parts[1]) {
+            setSelectedProject(null);
+          }
+        } else {
+          setSelectedProject(null);
+        }
         if (tabId !== 'sales') setSalesPersonFilter('');
       } else {
         // Unrecognized tab — default to role's home tab to prevent blank screen
@@ -439,10 +456,15 @@ export default function EmployeeDashboard({ user }) {
                   {selectedEmp.can_access_sales ? '💼 Whole Sales Access' : 'No Sales Access'}
                 </span>
               )}
+              {selectedEmp.is_active === false && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-gray-600 bg-gray-100 border border-gray-300 px-2 py-0.5 rounded">
+                  Left{selectedEmp.left_at ? ` • ${new Date(selectedEmp.left_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}` : ''}
+                </span>
+              )}
             </div>
           </div>
           <div className="flex items-center gap-2">
-            {(user?.role === 'admin' || user?.role === 'manager' || Number(selectedEmp.mentor_id) === Number(user.id) || selectedEmp.role === 'intern') && (
+            {selectedEmp.is_active !== false && (user?.role === 'admin' || user?.role === 'manager' || Number(selectedEmp.mentor_id) === Number(user.id) || selectedEmp.role === 'intern') && (
               <button
                 onClick={() => { setEditTask(null); setDefaultAssigneeId(selectedEmp.id); setShowTaskModal(true); }}
                 className="bg-amber-500 hover:bg-amber-600 text-white text-[10px] sm:text-xs font-bold px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg transition-all shadow-xs flex items-center gap-1.5"
@@ -601,12 +623,20 @@ export default function EmployeeDashboard({ user }) {
             <ProjectDetail
               project={selectedProject}
               user={user}
-              onBack={() => setSelectedProject(null)}
+              initialTab={projectInitialTab}
+              onBack={() => {
+                setSelectedProject(null);
+                window.location.hash = '#projects';
+              }}
             />
           ) : (
             <ProjectsList
               user={user}
-              onProjectSelect={(p) => setSelectedProject(p)}
+              onProjectSelect={(p) => {
+                setProjectInitialTab('tasks');
+                setSelectedProject(p);
+                window.location.hash = `#projects/${p.id}`;
+              }}
             />
           )}
         </div>
@@ -654,7 +684,7 @@ export default function EmployeeDashboard({ user }) {
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-            {employees.filter(e => !['admin', 'manager'].includes(e.role)).map((emp) => {
+            {employees.filter(e => !['admin', 'manager'].includes(e.role) && e.is_active !== false).map((emp) => {
               const isSelf = emp.id === user.id;
               return (
                 <div key={emp.id} className={`bg-white border border-gray-200 rounded-xl p-4 hover:shadow-md hover:border-gray-300 transition-all cursor-pointer ${isSelf ? 'ring-1 ring-amber-500/30' : ''}`}
@@ -725,6 +755,44 @@ export default function EmployeeDashboard({ user }) {
               );
             })}
           </div>
+
+          {employees.filter(e => !['admin', 'manager'].includes(e.role) && e.is_active === false).length > 0 && (
+            <div className="pt-4 border-t border-gray-200 space-y-3">
+              <div className="flex items-center gap-2">
+                <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider">
+                  Former / Left Members ({employees.filter(e => !['admin', 'manager'].includes(e.role) && e.is_active === false).length})
+                </h3>
+                <span className="text-[11px] text-gray-400">All past work &amp; updates remain visible</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                {employees.filter(e => !['admin', 'manager'].includes(e.role) && e.is_active === false).map((emp) => (
+                  <div
+                    key={emp.id}
+                    onClick={() => handleViewEmployeeTasks(emp)}
+                    className="bg-gray-50/90 border border-gray-200 rounded-xl p-4 hover:bg-white hover:border-gray-300 transition-all cursor-pointer opacity-85 hover:opacity-100"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-full bg-gray-200 border border-gray-300 flex items-center justify-center text-sm font-medium text-gray-500 shrink-0">
+                        {emp.name.charAt(0)}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="text-sm font-medium text-gray-700 truncate">{emp.name}</p>
+                          <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-gray-200 text-gray-600 border border-gray-300">
+                            Left
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-gray-500 uppercase">{emp.role ? emp.role.replace('_', ' ') : ''}</p>
+                      </div>
+                    </div>
+                    <p className="text-xs text-gray-500 mt-3 pt-2 border-t border-gray-200/70">
+                      {emp.completed_task_count || 0} of {emp.task_count || 0} past tasks completed
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
